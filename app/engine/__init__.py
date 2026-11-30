@@ -16,6 +16,8 @@ from .common import SettingsReloadValidationError
 from .common import ModelStateError
 from .common import ResolvedDecoding
 from .common import UnknownModelError
+from .anthropic_remote import AnthropicRemoteEngine
+from .anthropic_remote import AnthropicRemoteModelRuntime
 from .ct2 import Ct2Engine
 from .ct2 import Ct2ModelRuntime
 from .exllamav3 import ExLlamaV3Engine

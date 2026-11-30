@@ -511,6 +511,52 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(model.target_inflight, 3)
         self.assertFalse(model.enabled)
 
+    def test_load_settings_reads_anthropic_remote_model_without_model_path(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "settings.json"
+            path.write_text(
+                (
+                    "{\n"
+                    '  "engine": {\n'
+                    '    "backend": "stub",\n'
+                    '    "models": {\n'
+                    '      "claude-sonnet-5.5": {\n'
+                    '        "backend": "anthropic_remote",\n'
+                    '        "remote_api_kind": "messages",\n'
+                    '        "remote_base_url": "https://api.anthropic.com/v1",\n'
+                    '        "remote_api_key_env": "ANTHROPIC_API_KEY",\n'
+                    '        "remote_model": "claude-sonnet-5-5",\n'
+                    '        "remote_timeout_s": 600,\n'
+                    '        "remote_health_check": "config_only",\n'
+                    '        "remote_thinking": "DISABLED",\n'
+                    '        "target_inflight": 2,\n'
+                    '        "modalities": ["text"],\n'
+                    '        "enabled": false\n'
+                    "      }\n"
+                    "    }\n"
+                    "  }\n"
+                    "}\n"
+                ),
+                encoding="utf-8",
+            )
+
+            settings = load_settings(path)
+
+        model = settings.engine.models["claude-sonnet-5.5"]
+        self.assertIsNone(model.model_path)
+        self.assertEqual(model.backend, "anthropic_remote")
+        self.assertEqual(model.remote_api_kind, "messages")
+        self.assertEqual(model.remote_base_url, "https://api.anthropic.com/v1")
+        self.assertEqual(model.remote_api_key_env, "ANTHROPIC_API_KEY")
+        self.assertEqual(model.remote_model, "claude-sonnet-5-5")
+        self.assertEqual(model.remote_timeout_s, 600.0)
+        self.assertEqual(model.remote_health_check, "config_only")
+        self.assertEqual(model.remote_max_retries, 0)
+        self.assertEqual(model.remote_thinking, "disabled")
+        self.assertEqual(model.target_inflight, 2)
+        self.assertEqual(model.modalities, ("text",))
+        self.assertFalse(model.enabled)
+
     def test_load_settings_reads_llama_server_model(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "settings.json"

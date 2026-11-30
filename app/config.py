@@ -246,6 +246,7 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
         resolved_backend = backend or default_backend
         model_path = _coerce_optional_str(model_payload.get("model_path"))
         if model_path is None and resolved_backend not in {
+            "anthropic_remote",
             "openai_remote",
             "sglang_serve",
             "trtllm_serve",
