@@ -51,6 +51,103 @@ class ApiTests(unittest.TestCase):
                     os.environ["LLM_POOL_SETTINGS_PATH"] = previous
         return TestClient(app)
 
+    def test_tool_calls_survive_the_routed_stream_and_require_launch_flags(self) -> None:
+        from app import engine as engine_module
+        from app.schemas import EngineResult, ResponseMetrics, ToolCall
+
+        call = ToolCall.model_validate({
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": "web_search", "arguments": '{"query":"example"}'},
+        })
+        dispatched = []
+
+        class FakeVllmServeEngine:
+            def __init__(self, scoped_settings):
+                self._models = {name: object() for name in scoped_settings.engine.models}
+
+            def stream(self, request, emit, cancellation):
+                dispatched.append(request)
+                return EngineResult(
+                    text="",
+                    metrics=ResponseMetrics(engine_finish_reason="tool_calls"),
+                    tool_calls=(call,),
+                )
+
+        models = {
+            name: {
+                "backend": "vllm_serve", "vllm_model": "/tmp/vllm-model",
+                "vllm_serve_extra_args": flags,
+            }
+            for name, flags in {
+                "tools": ["--enable-auto-tool-choice", "--tool-call-parser=gemma4"],
+                "parser-only": ["--tool-call-parser", "gemma4"],
+                "auto-only": ["--enable-auto-tool-choice"],
+                "auto-disabled": [
+                    "--enable-auto-tool-choice", "--tool-call-parser", "gemma4",
+                    "--no-enable-auto-tool-choice",
+                ],
+                "alias-enabled": [
+                    "--no-enable-auto-tool-choice", "--enable_auto_tool_choice",
+                    "--tool_call_parser", "gemma4",
+                ],
+            }.items()
+        }
+        models["stub"] = {"backend": "stub", "model_path": "/tmp/test-model"}
+        settings = json.dumps({"engine": {"backend": "stub", "models": models}})
+        request = {
+            "input": "Look this up",
+            "stream": True,
+            "tools": [{
+                "type": "function",
+                "function": {"name": "web_search", "description": "Search", "parameters": {"type": "object"}},
+            }],
+        }
+
+        with mock.patch.object(engine_module, "VllmServeEngine", FakeVllmServeEngine):
+            with self._create_client(settings) as client:
+                capabilities = {
+                    model["name"]: model["capabilities"]["tool_calling"]
+                    for model in client.get("/v1/admin/models").json()["models"]
+                }
+                for model in ("parser-only", "auto-only", "auto-disabled", "stub"):
+                    with self.subTest(model=model):
+                        response = client.post("/v1/responses", json={**request, "model": model})
+                        self.assertEqual(response.status_code, 400, response.text)
+                        self.assertEqual(response.json()["detail"]["code"], "tools_unsupported")
+                self.assertEqual(dispatched, [])
+
+                for model in ("tools", "alias-enabled"):
+                    with self.subTest(model=model):
+                        response = client.post("/v1/responses", json={**request, "model": model})
+                        self.assertEqual(response.status_code, 200, response.text)
+                        terminal = response.text.strip().split("\n\n")[-1].splitlines()
+                        self.assertEqual(terminal[0], "event: response.completed")
+                        payload = json.loads(terminal[1].removeprefix("data: "))
+                        self.assertEqual(payload["finish_reason"], "tool_calls")
+                        self.assertEqual(payload["tool_calls"], [call.model_dump()])
+
+        self.assertEqual(capabilities, {
+            "tools": True, "parser-only": False, "auto-only": False, "stub": False,
+            "auto-disabled": False, "alias-enabled": True,
+        })
+        self.assertEqual(len(dispatched), 2)
+
+    def test_api_rejects_invalid_tool_messages_and_nonstreaming_tools(self) -> None:
+        tool = {"function": {"name": "web_search", "description": "Search", "parameters": {}}}
+        tool_call = {"id": "call_1", "function": {"name": "web_search", "arguments": "{}"}}
+        cases = (
+            {"input": "Hello", "stream": False, "tools": [tool]},
+            {"messages": [{"role": "tool", "content": "result"}]},
+            {"messages": [{"role": "user", "content": "Hello", "tool_call_id": "call_1"}]},
+            {"messages": [{"role": "user", "content": "Hello", "tool_calls": [tool_call]}]},
+        )
+        with self._create_client() as client:
+            for fields in cases:
+                with self.subTest(fields=fields):
+                    response = client.post("/v1/responses", json={"model": "test-model", "stream": True, **fields})
+                    self.assertEqual(response.status_code, 422, response.text)
+
     def test_json_response_mode_returns_response_envelope(self) -> None:
         client = self._create_client()
 

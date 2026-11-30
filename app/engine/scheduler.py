@@ -483,6 +483,7 @@ class _ReplicaExecutor:
                 metrics=ResponseMetrics(**metrics_payload),
                 reasoning_text=result.reasoning_text,
                 metadata=result.metadata,
+                tool_calls=result.tool_calls,
             )
         except Exception as exc:
             if backend_finished_at is None:

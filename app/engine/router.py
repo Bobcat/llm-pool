@@ -23,6 +23,7 @@ from .common import _model_definition_payload
 from .common import _model_response_formats
 from .common import _model_supports_file_inputs
 from .common import _model_supports_multi_turn
+from .common import _model_supports_tool_calling
 from .common import _model_thinking_modes
 from .common import _normalize_gguf_cache_type_name
 from .common import _normalize_gguf_flash_attn_mode
@@ -80,6 +81,7 @@ class _RoutedStream:
                 metrics=ResponseMetrics(**metrics_payload),
                 reasoning_text=result.reasoning_text,
                 metadata=result.metadata,
+                tool_calls=result.tool_calls,
             )
         except Exception as exc:
             self._error = exc
@@ -247,6 +249,14 @@ class ModelRouterEngine:
                 code="response_format_unsupported",
                 status_code=400,
                 message=f"model {request.model!r} does not support response_format",
+            )
+        if request.uses_tools and not _model_supports_tool_calling(
+            state.resolved_backend, state.effective_settings
+        ):
+            raise RequestAdmissionError(
+                code="tools_unsupported",
+                status_code=400,
+                message=f"model {request.model!r} does not support tool calling",
             )
         executor = self._scheduler.get(request.model)
         if executor is None:
@@ -703,6 +713,9 @@ class ModelRouterEngine:
                     else None
                 ),
                 "response_formats": _model_response_formats(state.resolved_backend),
+                "tool_calling": _model_supports_tool_calling(
+                    state.resolved_backend, state.effective_settings or model_settings
+                ),
             },
             "definition": _model_definition_payload(
                 model_settings,

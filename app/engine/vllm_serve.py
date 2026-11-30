@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 from urllib.request import Request
 from urllib.request import urlopen
 
+from pydantic import ValidationError
+
 from app.config import AppSettings
 from app.config import ModelSettings
 from app.schemas import AudioContent
@@ -26,6 +28,7 @@ from app.schemas import Message
 from app.schemas import ResponseMetrics
 from app.schemas import ResponseRequest
 from app.schemas import TextContent
+from app.schemas import ToolCall
 
 from .common import BackendExecutionError
 from .common import LOGGER
@@ -160,6 +163,7 @@ class VllmServeEngine:
         started = time.perf_counter()
         text_parts: list[str] = []
         reasoning_parts: list[str] = []
+        tool_fragments: dict[int, dict[str, object]] = {}
         metadata: dict[str, object] = {}
         prompt_tokens: int | None = None
         output_tokens: int | None = None
@@ -244,6 +248,8 @@ class VllmServeEngine:
                 delta = choice.get("delta")
                 if not isinstance(delta, dict):
                     continue
+                if request.tools and "tool_calls" in delta and delta["tool_calls"] is not None:
+                    self._append_tool_fragments(tool_fragments, delta["tool_calls"])
                 reasoning = delta.get("reasoning")
                 if isinstance(reasoning, str) and reasoning:
                     reasoning_parts.append(reasoning)
@@ -308,9 +314,24 @@ class VllmServeEngine:
             tokens_per_second = output_tokens / wall_s
         text = "".join(text_parts).strip()
         reasoning_text = "".join(reasoning_parts) or None
+        tool_calls = ()
+        if finish_reason == "tool_calls":
+            try:
+                tool_calls = tuple(
+                    ToolCall.model_validate(tool_fragments[index]) for index in sorted(tool_fragments)
+                )
+                if not tool_calls or len({call.id for call in tool_calls}) != len(tool_calls):
+                    raise ValueError("tool calls require unique ids")
+            except (ValidationError, ValueError) as exc:
+                raise BackendExecutionError(
+                    code="vllm_serve_response_parse_failure",
+                    status_code=502,
+                    message="vllm serve returned incomplete tool calls",
+                ) from exc
         if (
             not cancellation.cancelled
             and not text_parts
+            and not tool_calls
             and reasoning_text
             and not (
                 _request_explicitly_enables_thinking(request)
@@ -326,6 +347,7 @@ class VllmServeEngine:
             text=text,
             reasoning_text=reasoning_text,
             metadata={"upstream_response": metadata},
+            tool_calls=tool_calls,
             metrics=ResponseMetrics(
                 backend_inference_wall_ms=wall_s * 1000.0,
                 engine_prompt_tokens=prompt_tokens,
@@ -334,6 +356,35 @@ class VllmServeEngine:
                 engine_tokens_per_second=tokens_per_second,
             ),
         )
+
+    @staticmethod
+    def _append_tool_fragments(
+        calls: dict[int, dict[str, object]], fragments: object
+    ) -> None:
+        try:
+            if not isinstance(fragments, list):
+                raise ValueError("tool fragments must be a list")
+            for fragment in fragments:
+                index = fragment["index"]
+                if type(index) is not int or index < 0:
+                    raise ValueError("tool index must be a nonnegative integer")
+                call = calls.setdefault(index, {"function": {"name": "", "arguments": ""}})
+                if fragment.get("id") is not None:
+                    call["id"] = fragment["id"]
+                if fragment.get("type") is not None:
+                    call["type"] = fragment["type"]
+                function = fragment.get("function")
+                if function is not None:
+                    for field in ("name", "arguments"):
+                        piece = function.get(field)
+                        if piece is not None:
+                            call["function"][field] += piece
+        except (AttributeError, KeyError, TypeError, ValueError) as exc:
+            raise BackendExecutionError(
+                code="vllm_serve_response_parse_failure",
+                status_code=502,
+                message="vllm serve returned an invalid tool call fragment",
+            ) from exc
 
     def _build_runtime(
         self,
@@ -534,6 +585,10 @@ class VllmServeEngine:
         }
         if decoding.stop:
             payload["stop"] = decoding.stop
+        if request.tools:
+            payload["tools"] = [tool.model_dump() for tool in request.tools]
+            payload["tool_choice"] = "auto"
+            payload["parallel_tool_calls"] = False
         enable_thinking = _resolve_request_enable_thinking(
             request,
             runtime.config.enable_thinking,
@@ -573,10 +628,15 @@ class VllmServeEngine:
         return messages
 
     def _message_payload(self, message: Message) -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             "role": message.role,
             "content": self._content_payload(message.content),
         }
+        if message.tool_calls:
+            payload["tool_calls"] = [call.model_dump() for call in message.tool_calls]
+        if message.tool_call_id is not None:
+            payload["tool_call_id"] = message.tool_call_id
+        return payload
 
     def _content_payload(
         self,

@@ -256,7 +256,8 @@ the latest usage reported by vLLM before the disconnect.
 | --- | --- | --- | --- | --- |
 | `model` | `string` | yes | none | Must match a loaded public model id. |
 | `input` | `string \| array` | conditional | none | Single-turn input. Provide either `input` or `messages`. |
-| `messages` | `array` | conditional | none | Multi-turn conversation. Last message must have role `user`. Support is backend-dependent and advertised as `capabilities.multi_turn`. |
+| `messages` | `array` | conditional | none | Multi-turn conversation. The final message has role `user` or, for tool-enabled streaming models, `tool`. See `capabilities.multi_turn`. |
+| `tools` | `array` | no | `[]` | Function definitions for native SSE. Requires `stream: true` and `capabilities.tool_calling`. |
 | `instructions` | `string \| null` | no | `null` | System prompt or high-level guidance. Omit for `translategemma_template`. |
 | `source_lang_code` | `string \| null` | no | `null` | Source language for translation models. For `translategemma_template`, omit it or use `"auto"`/`"mixed"` to translate mixed-source input. |
 | `target_lang_code` | `string \| null` | no | `null` | Required for `prompt_format: "translategemma_template"`. |
@@ -398,9 +399,9 @@ Instead of single-turn `input`, a request can provide `messages`:
 
 Rules:
 
-- `messages` may contain only `user` and `assistant` roles.
+- Ordinary turns use `user` and `assistant` roles. Tool-enabled streams also accept `tool` messages.
 - `instructions` carries the system prompt.
-- the final message must be a `user` message.
+- The final message is either a `user` message or a tool result.
 - a message `content` may be a plain string or a text/image/audio content array.
 - `capabilities.multi_turn` tells clients whether the selected model accepts this path.
 
@@ -414,6 +415,23 @@ Current support:
 - `vllm_serve`: multi-turn text, image, and audio, depending on model capabilities.
 - `llama_cpp`: text-only multi-turn for selected prompt formats: `generic`, `mistral_template`, `qwen3_template`, and `gemma4_template`.
 - CT2 and ExLlamaV3: single-turn `input` only.
+
+## Tool calling
+
+Use `tools` with `stream: true`. Each definition has `type: "function"` and a
+`function` object with `name`, `description`, and `parameters` as JSON Schema.
+Models must use `vllm_serve` with both `--enable-auto-tool-choice` and
+`--tool-call-parser`. The admin models endpoint reports `capabilities.tool_calling`
+from the effective launch settings for loaded models and the catalog for unloaded
+models. A request to a model without tool support returns HTTP 400 with
+`tools_unsupported` before it enters the queue.
+
+vLLM chooses whether to call a tool. The terminal SSE event `response.completed`
+includes `tool_calls` when the model made a call. Repeat the call in an `assistant`
+message with its `tool_calls` array and string `content`. Add a `tool` message
+with the matching `tool_call_id` and the result as string `content`. Send this
+history in a new streaming request to continue the conversation. Include `tools` again
+if the model may make another call.
 
 ## Configuration
 

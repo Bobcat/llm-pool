@@ -335,6 +335,23 @@ def _model_thinking_modes(
     return list(_DEFAULT_THINKING_MODES)
 
 
+def _model_supports_tool_calling(backend: str, settings: ModelSettings | None) -> bool:
+    if backend != "vllm_serve" or settings is None:
+        return False
+    args = settings.vllm_serve_extra_args
+    auto_tool_choice = False
+    parser = ""
+    for index, option in enumerate(args):
+        name, equal, value = option.partition("=")
+        name = name.replace("_", "-")
+        if not equal and name in {"--enable-auto-tool-choice", "--no-enable-auto-tool-choice"}:
+            auto_tool_choice = name == "--enable-auto-tool-choice"
+        elif name == "--tool-call-parser":
+            parser = value if equal else (args[index + 1] if index + 1 < len(args) else "")
+    parser = parser.strip()
+    return auto_tool_choice and bool(parser) and not parser.startswith("-")
+
+
 def _model_response_formats(backend: str) -> list[str]:
     if backend.strip().lower() == "vllm_serve":
         return list(_VLLM_SERVE_RESPONSE_FORMATS)

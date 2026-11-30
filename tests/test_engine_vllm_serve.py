@@ -313,6 +313,66 @@ class VllmServeEngineTests(unittest.TestCase):
         self.assertEqual(result.metrics.engine_output_tokens, 2)
         self.assertEqual(result.metrics.engine_finish_reason, "cancelled")
 
+    def test_stream_assembles_tool_calls_and_accepts_tool_results(self) -> None:
+        engine = self._engine()
+        captured = {}
+        definition = {
+            "type": "function",
+            "function": {"name": "web_search", "description": "Search", "parameters": {"type": "object"}},
+        }
+        request = ResponseRequest(model="gemma4", input="Search the web", tools=[definition], stream=True)
+        upstream = FakeStreamingResponse([
+            {"choices": [{"delta": {"tool_calls": [
+                {"index": 0, "id": "call_1", "type": "function",
+                 "function": {"name": "web_search", "arguments": '{"query": '}},
+            ]}}]},
+            {"choices": [{"delta": {"tool_calls": [
+                {"index": 0, "function": {"arguments": '"example"}'}},
+            ]}, "finish_reason": "tool_calls"}]},
+            "[DONE]",
+        ])
+        with mock.patch.object(engine, "_open_stream", side_effect=self._fake_open_stream(upstream, captured)):
+            result = engine.stream(request, lambda event: self.fail("Unexpected text delta"), CancellationToken())
+
+        self.assertEqual(captured["payload"]["tools"], [definition])
+        self.assertEqual(captured["payload"]["tool_choice"], "auto")
+        call, = result.tool_calls
+        self.assertEqual(call.id, "call_1")
+        self.assertEqual(call.function.name, "web_search")
+        self.assertEqual(json.loads(call.function.arguments), {"query": "example"})
+
+        messages = [
+            {"role": "user", "content": "Search the web"},
+            {"role": "assistant", "content": "", "tool_calls": [call.model_dump()]},
+            {"role": "tool", "tool_call_id": call.id, "content": "results"},
+        ]
+        continuation = ResponseRequest(model="gemma4", messages=messages, stream=True)
+        payload = engine._chat_messages(continuation)
+        self.assertEqual(payload[1:], messages)
+
+    def test_stream_rejects_invalid_tool_fragments_and_duplicate_ids(self) -> None:
+        request = ResponseRequest(
+            model="gemma4", input="Search", stream=True,
+            tools=[{"function": {"name": "search", "description": "Search", "parameters": {}}}],
+        )
+        call = {"index": 0, "id": "call_1", "function": {"name": "search", "arguments": "{}"}}
+        for fragments in (
+            [{"index": "0"}],
+            [{"index": 0, "function": {"name": "search", "arguments": "{}"}}],
+            [call, {**call, "index": 1}],
+        ):
+            with self.subTest(fragments=fragments):
+                engine = self._engine()
+                upstream = FakeStreamingResponse([
+                    {"choices": [{"delta": {"tool_calls": fragments}, "finish_reason": "tool_calls"}]},
+                    "[DONE]",
+                ])
+                with mock.patch.object(engine, "_open_stream", side_effect=self._fake_open_stream(upstream)):
+                    with self.assertRaises(vllm_serve_module.BackendExecutionError) as exc_info:
+                        engine.stream(request, lambda _event: True, CancellationToken())
+                self.assertEqual(exc_info.exception.status_code, 502)
+                self.assertEqual(exc_info.exception.code, "vllm_serve_response_parse_failure")
+
     def test_stream_deltas_concatenate_to_trimmed_output_text(self) -> None:
         engine = self._engine()
         upstream = FakeStreamingResponse(

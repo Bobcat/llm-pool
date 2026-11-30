@@ -88,16 +88,51 @@ class JsonSchemaResponseFormat(BaseModel):
     json_schema: JsonSchemaDefinition
 
 
+class ToolDefinition(BaseModel):
+    name: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    description: str
+    parameters: dict[str, Any]
+
+
+class FunctionTool(BaseModel):
+    type: Literal["function"] = "function"
+    function: ToolDefinition
+
+
+class ToolCallFunction(BaseModel):
+    name: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    arguments: str
+
+
+class ToolCall(BaseModel):
+    id: str = Field(min_length=1)
+    type: Literal["function"] = "function"
+    function: ToolCallFunction
+
+
 class Message(BaseModel):
-    """A single turn in a multi-turn conversation.
+    """A single message in a multi-turn conversation.
 
     The system prompt is carried by ``ResponseRequest.instructions``, so only
     dialogue roles appear here. ``content`` mirrors ``input``: plain text or a
     list of text/image/audio content items.
     """
 
-    role: Literal["user", "assistant"]
+    role: Literal["user", "assistant", "tool"]
     content: str | list[ContentItem]
+    tool_calls: list[ToolCall] = Field(default_factory=list)
+    tool_call_id: str | None = Field(default=None, min_length=1)
+
+    @model_validator(mode="after")
+    def _validate_tool_message(self) -> "Message":
+        if self.role == "tool":
+            if self.tool_call_id is None or not isinstance(self.content, str):
+                raise ValueError("tool messages require a tool_call_id and text content")
+        elif self.tool_call_id is not None:
+            raise ValueError("tool_call_id is only allowed on tool messages")
+        if self.tool_calls and self.role != "assistant":
+            raise ValueError("tool_calls are only allowed on assistant messages")
+        return self
 
 
 class ResponseRequest(BaseModel):
@@ -105,6 +140,7 @@ class ResponseRequest(BaseModel):
     input: str | list[ContentItem] | None = None
     messages: list[Message] | None = None
     instructions: str | None = None
+    tools: list[FunctionTool] = Field(default_factory=list)
     fairness_key: str | None = Field(default=None, max_length=128)
     source_lang_code: str | None = Field(
         default=None,
@@ -179,14 +215,22 @@ class ResponseRequest(BaseModel):
     def _require_input_or_messages(self) -> "ResponseRequest":
         if self.response_format is not None and self.stream:
             raise ValueError("response_format is not supported with stream=true")
+        if self.uses_tools and not self.stream:
+            raise ValueError("tools and tool messages require stream=true")
         if self.messages is not None:
             if len(self.messages) == 0:
                 raise ValueError("messages must not be empty")
-            if self.messages[-1].role != "user":
-                raise ValueError("the last message must have role 'user'")
+            if self.messages[-1].role not in {"user", "tool"}:
+                raise ValueError("the last message must have role 'user' or 'tool'")
         elif self.input is None:
             raise ValueError("provide either 'input' or 'messages'")
         return self
+
+    @property
+    def uses_tools(self) -> bool:
+        return bool(self.tools) or any(
+            message.role == "tool" or message.tool_calls for message in self.messages or []
+        )
 
     @property
     def has_image_content(self) -> bool:
@@ -331,6 +375,7 @@ class ModelCapabilities(BaseModel):
     )
     file_inputs: bool = False
     multi_turn: bool = False
+    tool_calling: bool = False
     thinking_modes: list[ThinkingMode] = Field(default_factory=lambda: ["default"])
     reasoning_efforts: list[str] = Field(default_factory=list)
     thinking_token_budget: ThinkingTokenBudgetCapability | None = None
@@ -422,3 +467,4 @@ class EngineResult:
     metrics: ResponseMetrics = field(default_factory=ResponseMetrics)
     reasoning_text: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    tool_calls: tuple[ToolCall, ...] = ()

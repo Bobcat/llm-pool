@@ -132,16 +132,16 @@ async def _native_stream_response(
                     "response.metrics",
                     {"id": response_id, "metrics": _metrics_payload(result.metrics)},
                 )
-                yield _sse_event(
-                    "response.completed",
-                    {
-                        "id": response_id,
-                        "output_text": result.text,
-                        "reasoning_text": result.reasoning_text,
-                        "finish_reason": result.metrics.engine_finish_reason,
-                        "metadata": result.metadata,
-                    },
-                )
+                payload = {
+                    "id": response_id,
+                    "output_text": result.text,
+                    "reasoning_text": result.reasoning_text,
+                    "finish_reason": result.metrics.engine_finish_reason,
+                    "metadata": result.metadata,
+                }
+                if result.tool_calls:
+                    payload["tool_calls"] = [call.model_dump() for call in result.tool_calls]
+                yield _sse_event("response.completed", payload)
                 completed = True
                 return
             await asyncio.sleep(0.01)
