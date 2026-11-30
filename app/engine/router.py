@@ -206,7 +206,10 @@ class ModelRouterEngine:
         state = self._model_states[request.model]
         if state.lifecycle != "loaded":
             raise ModelStateError(request.model, self._lifecycle_error_code(state.lifecycle))
-        if state.resolved_backend == "openai_remote" and not request.allow_remote:
+        if state.resolved_backend in {
+            "anthropic_remote",
+            "openai_remote",
+        } and not request.allow_remote:
             raise RequestAdmissionError(
                 code="remote_execution_disallowed",
                 status_code=403,
@@ -825,6 +828,7 @@ class ModelRouterEngine:
         del backend_engine
         state = self._model_states[model_name]
         if state.resolved_backend in {
+            "anthropic_remote",
             "llama_server",
             "openai_remote",
             "sglang_serve",
@@ -1037,6 +1041,7 @@ class ModelRouterEngine:
         load_override = dict(load_override)
         if "target_inflight" in load_override:
             if resolved_backend not in {
+                "anthropic_remote",
                 "llama_server",
                 "openai_remote",
                 "sglang_serve",
@@ -1460,6 +1465,8 @@ class ModelRouterEngine:
 
     def _build_backend_engine(self, backend: str, settings: AppSettings):
         engine_module = import_module("app.engine")
+        if backend == "anthropic_remote":
+            return engine_module.AnthropicRemoteEngine(settings)
         if backend == "ct2":
             return engine_module.Ct2Engine(settings)
         if backend == "exllamav3":

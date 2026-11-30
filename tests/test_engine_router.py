@@ -311,6 +311,78 @@ class ModelRouterEngineTests(unittest.TestCase):
         model = engine.admin_models_payload()["models"][0]
         self.assertEqual(model["effective_target_inflight"], 3)
 
+    def test_dispatches_anthropic_remote_backend_with_remote_admission(self) -> None:
+        settings = AppSettings(
+            service=ServiceSettings(),
+            engine=EngineSettings(
+                backend="ct2",
+                models={
+                    "claude-model": ModelSettings(
+                        model_path=None,
+                        backend="anthropic_remote",
+                        remote_api_kind="messages",
+                        remote_base_url="https://api.anthropic.com/v1",
+                        remote_api_key_env="ANTHROPIC_API_KEY",
+                        remote_model="claude-sonnet-5-5",
+                        remote_thinking="disabled",
+                        target_inflight=2,
+                    ),
+                },
+            ),
+        )
+
+        class FakeAnthropicRemoteEngine:
+            def __init__(self, scoped_settings):
+                self._models = {name: object() for name in scoped_settings.engine.models}
+                self._load_errors = {}
+
+            def complete(self, request: ResponseRequest) -> EngineResult:
+                return EngineResult(text=f"claude:{request.model}")
+
+        with mock.patch.object(
+            engine_module,
+            "AnthropicRemoteEngine",
+            FakeAnthropicRemoteEngine,
+        ):
+            engine = ModelRouterEngine(settings)
+
+            with self.assertRaises(engine_module.RequestAdmissionError) as remote_exc:
+                engine.complete(ResponseRequest(model="claude-model", input="hello"))
+
+            with self.assertRaises(engine_module.RequestAdmissionError) as thinking_exc:
+                engine.complete(
+                    ResponseRequest(
+                        model="claude-model",
+                        input="hello",
+                        allow_remote=True,
+                        thinking="enabled",
+                    )
+                )
+
+            result = engine.complete(
+                ResponseRequest(
+                    model="claude-model",
+                    input="hello",
+                    allow_remote=True,
+                    thinking="disabled",
+                )
+            )
+            model = engine.admin_models_payload()["models"][0]
+
+        self.assertEqual(remote_exc.exception.code, "remote_execution_disallowed")
+        self.assertEqual(thinking_exc.exception.code, "thinking_unsupported")
+        self.assertEqual(result.text, "claude:claude-model#1")
+        self.assertEqual(model["resolved_backend"], "anthropic_remote")
+        self.assertEqual(model["effective_target_inflight"], 2)
+        self.assertEqual(
+            model["capabilities"]["thinking_modes"],
+            ["default", "disabled"],
+        )
+        self.assertEqual(
+            model["load_constraints"]["target_inflight"]["minimum"],
+            1,
+        )
+
     def test_dispatches_llama_server_backend_as_local_runtime(self) -> None:
         settings = AppSettings(
             service=ServiceSettings(),

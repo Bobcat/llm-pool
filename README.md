@@ -43,7 +43,8 @@ how much work may wait in a queue.
   - [vllm_serve](#vllm_serve)
   - [trtllm_serve](#trtllm_serve)
   - [sglang_serve](#sglang_serve)
-- [Remote Backends](#remote-backends) — openai_remote
+- [Remote Backends](#remote-backends) — openai_remote, anthropic_remote
+  - [Anthropic Messages API](#anthropic-messages-api)
   - [Remote prompt caching](#remote-prompt-caching)
   - [Remote file input](#remote-file-input)
 - [Replicas](#replicas)
@@ -114,6 +115,7 @@ The names above describe the local project family. This repo should remain usabl
 | `app/engine/trtllm_serve.py` | Managed `trtllm-serve` subprocess adapter. |
 | `app/engine/sglang_serve.py` | Managed `sglang serve` subprocess adapter. |
 | `app/engine/openai_remote.py` | Remote OpenAI-compatible Chat Completions adapter. |
+| `app/engine/anthropic_remote.py` | Remote Anthropic Messages API adapter. |
 | `config/settings.json` | Shared model and service defaults. |
 | `config/local.json` | Optional ignored machine-local overrides. |
 | `config/trtllm/` | TensorRT-LLM server configuration files passed to `trtllm-serve`. |
@@ -138,7 +140,7 @@ A runtime model currently runs in one of three different shapes:
 
 - in-process Python runtimes: CT2, ExLlamaV3, `llama_cpp`/GGUF, vLLM
 - managed local subprocess runtimes: `llama_server`, `vllm_serve`, `trtllm_serve`, `sglang_serve`
-- remote upstream API runtime: `openai_remote`
+- remote upstream API runtimes: `openai_remote`, `anthropic_remote`
 
 The managed subprocess backends are useful when native upstream dependencies, CUDA libraries, or backend build variants should be isolated from the main Python API process.
 
@@ -260,7 +262,7 @@ the latest usage reported by vLLM before the disconnect.
 | `instructions` | `string \| null` | no | `null` | System prompt or high-level guidance. Omit for `translategemma_template`. |
 | `source_lang_code` | `string \| null` | no | `null` | Source language for translation models. For `translategemma_template`, omit it or use `"auto"`/`"mixed"` to translate mixed-source input. |
 | `target_lang_code` | `string \| null` | no | `null` | Required for `prompt_format: "translategemma_template"`. |
-| `allow_remote` | `boolean` | no | `false` | Must be `true` for `openai_remote` remote models. |
+| `allow_remote` | `boolean` | no | `false` | Must be `true` for all remote models. |
 | `fairness_key` | `string \| null` | no | `null` | Stable client or work-category name. It is trimmed and limited to 128 characters. Requests without a key share one queue. |
 | `prompt_cache_key` | `string \| null` | no | `null` | Stable conversation or task key used as a remote prompt-cache hint. It is forwarded only when the selected remote model opts in. It does not replace `messages`. |
 | `stream` | `boolean` | no | `false` | `false` returns one JSON response; `true` returns SSE events. |
@@ -280,7 +282,7 @@ Supported `decoding` fields:
 | Field | Type | Notes |
 | --- | --- | --- |
 | `beam_size` | `int` | Used by CT2. Accepted but ignored by most sampling backends. |
-| `top_k` | `int` | Used by CT2, ExLlamaV3, `llama_cpp`, `trtllm_serve`, `sglang_serve`, vLLM, and `vllm_serve`; ignored by `llama_server` and `openai_remote`. |
+| `top_k` | `int` | Used by CT2, ExLlamaV3, `llama_cpp`, `trtllm_serve`, `sglang_serve`, vLLM, and `vllm_serve`; ignored by `llama_server`, `openai_remote`, and `anthropic_remote`. |
 | `top_p` | `float` | Sampling control where supported. |
 | `temperature` | `float` | Sampling control where supported. |
 | `repetition_penalty` | `float` | Repetition penalty where supported. |
@@ -288,6 +290,7 @@ Supported `decoding` fields:
 | `stop` | `list[string]` | Extra stop strings merged with model-format stop strings where applicable. |
 
 Remote OpenAI-compatible models map `temperature`, `top_p`, `max_tokens`, and `stop` to upstream Chat Completions requests. Other decoding fields are accepted for schema compatibility and ignored.
+Anthropic V1 maps `max_tokens` and `stop` to native Messages API fields. With API version `2026-10-21`, the adapter accepts and ignores `temperature`, `top_p`, `top_k`, `beam_size`, and `repetition_penalty`.
 
 At `temperature: 0`, vLLM uses greedy decoding and disables top-k and top-p
 filtering, so `top_k` does not affect the result in that mode.
@@ -406,6 +409,7 @@ Rules:
 
 Current support:
 
+- `anthropic_remote`: multi-turn text through the native Anthropic Messages API.
 - `llama_server`: multi-turn text and image, depending on model capabilities.
 - `openai_remote`: multi-turn text, image, and configured document-file input.
 - `trtllm_serve`: multi-turn text and image, depending on model capabilities.
@@ -1001,7 +1005,7 @@ and environment settings remain in the model definition.
 
 ## Remote Backends
 
-These backends run entirely off-box: the pool loads no weights and runs no local runtime; it only needs network access and an API key. Remote models use the same public model contract but call an upstream API. The current remote backend is `openai_remote` with Chat Completions.
+These backends run entirely off-box: the pool loads no weights and runs no local runtime; it only needs network access and an API key. Remote models use the same public model contract but call an upstream API. `openai_remote` uses Chat Completions; `anthropic_remote` uses Anthropic's native Messages API.
 
 Example:
 
@@ -1028,14 +1032,62 @@ Example:
 }
 ```
 
+Anthropic text example:
+
+```json
+{
+  "backend": "anthropic_remote",
+  "remote_api_kind": "messages",
+  "remote_base_url": "https://api.anthropic.com/v1",
+  "remote_api_key_env": "ANTHROPIC_API_KEY",
+  "remote_model": "claude-sonnet-5-5",
+  "remote_timeout_s": 600,
+  "remote_health_check": "config_only",
+  "remote_max_retries": 0,
+  "remote_thinking": "disabled",
+  "target_inflight": 1,
+  "modalities": ["text"],
+  "enabled": false
+}
+```
+
 Notes:
 
 - the API key is read from the environment variable named by `remote_api_key_env`
 - callers must set `allow_remote: true`
 - `target_inflight` controls local submission concurrency, not upstream provider capacity
-- `remote_thinking` can set a provider-specific Chat Completions `thinking` field when supported
+- `remote_thinking` controls provider-specific thinking behavior when the selected backend supports it
 - `remote_prompt_cache_key_enabled` opts a model into forwarding request-level `prompt_cache_key` values
 - remote calls may incur provider costs; this repo currently provides a request-level allow gate, not a full cost ledger
+
+### Anthropic Messages API
+
+`anthropic_remote` sends native `POST /v1/messages` requests with bearer
+authentication and pins Anthropic API version `2026-10-21`. The adapter maps
+`instructions` to the top-level `system` field and keeps `user` and `assistant`
+turns in `messages`. See Anthropic's [Messages API reference](https://platform.claude.com/docs/en/api/messages/create).
+
+V1 requires `remote_model: "claude-sonnet-5-5"` and `remote_thinking: "disabled"`.
+The adapter sends the `thinking: {"type": "between_tools"}` setting for Sonnet
+5.5. Clients can use the default or disabled thinking mode.
+
+The adapter exposes provider token usage through the normal engine metrics. It
+adds `input_tokens`, `cache_creation_input_tokens`, and
+`cache_read_input_tokens` for `engine_prompt_tokens`; cache reads are also
+reported separately as `engine_cached_prompt_tokens`. Safe `request-id` and
+`anthropic-ratelimit-*` response headers are retained in upstream metadata.
+
+A refusal completes with finish reason `refusal` and may have empty output text.
+Read the refusal details from `metadata.upstream_response.stop_details` when
+Anthropic supplies them.
+
+Current V1 limits:
+
+- text input only; image, audio, direct PDF/file input, tools, and structured output are rejected
+- explicit sampling overrides are logged as ignored for the pinned API version
+- `stream: true` uses the pool's buffered fallback, so no event is emitted until the upstream response completes
+- prompt-cache control blocks and request-level `prompt_cache_key` forwarding are not implemented
+- `remote_max_retries` must remain `0`. The pool maps rate limits to HTTP 429 and provider overloads to HTTP 502.
 
 ### Remote prompt caching
 

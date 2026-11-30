@@ -108,6 +108,16 @@ _COMMON_MODEL_DEFINITION_FIELDS = (
 )
 
 _BACKEND_MODEL_DEFINITION_FIELDS = {
+    "anthropic_remote": (
+        "remote_api_kind",
+        "remote_base_url",
+        "remote_api_key_env",
+        "remote_model",
+        "remote_timeout_s",
+        "remote_health_check",
+        "remote_max_retries",
+        "remote_thinking",
+    ),
     "ct2": (
         "device",
         "compute_type",
@@ -290,6 +300,7 @@ _THINKING_CONTROL_PROMPT_FORMATS = {
     "vllm_serve": frozenset({"gemma4_template"}),
 }
 _DEFAULT_THINKING_MODES = ("default",)
+_ANTHROPIC_THINKING_MODES = ("default", "disabled")
 _OVERRIDE_THINKING_MODES = ("default", "enabled", "disabled")
 _DEFAULT_RESPONSE_FORMATS = ("text",)
 _VLLM_SERVE_RESPONSE_FORMATS = ("text", "json_schema")
@@ -298,6 +309,7 @@ _VLLM_SERVE_RESPONSE_FORMATS = ("text", "json_schema")
 def _model_supports_multi_turn(backend: str, prompt_format: str | None) -> bool:
     normalized_backend = backend.strip().lower()
     if normalized_backend in {
+        "anthropic_remote",
         "llama_server",
         "openai_remote",
         "sglang_serve",
@@ -322,6 +334,10 @@ def _model_thinking_modes(
     remote_thinking: str | None = None,
 ) -> list[str]:
     normalized_backend = backend.strip().lower()
+    if normalized_backend == "anthropic_remote":
+        if remote_thinking == "disabled":
+            return list(_ANTHROPIC_THINKING_MODES)
+        return list(_DEFAULT_THINKING_MODES)
     if normalized_backend == "openai_remote":
         if remote_thinking is not None:
             return list(_OVERRIDE_THINKING_MODES)
@@ -495,6 +511,7 @@ def _load_constraints_for_backend(backend: str) -> dict[str, object]:
     normalized_backend = backend.strip().lower()
     common_constraints = {}
     if normalized_backend in {
+        "anthropic_remote",
         "llama_server",
         "openai_remote",
         "sglang_serve",
