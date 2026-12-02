@@ -320,7 +320,10 @@ class VllmServeEngineTests(unittest.TestCase):
             "type": "function",
             "function": {"name": "web_search", "description": "Search", "parameters": {"type": "object"}},
         }
-        request = ResponseRequest(model="gemma4", input="Search the web", tools=[definition], stream=True)
+        request = ResponseRequest(
+            model="gemma4", input="Search the web", tools=[definition], stream=True,
+            parallel_tool_calls=True,
+        )
         upstream = FakeStreamingResponse([
             {"choices": [{"delta": {"tool_calls": [
                 {"index": 0, "id": "call_1", "type": "function",
@@ -336,6 +339,7 @@ class VllmServeEngineTests(unittest.TestCase):
 
         self.assertEqual(captured["payload"]["tools"], [definition])
         self.assertEqual(captured["payload"]["tool_choice"], "auto")
+        self.assertIs(captured["payload"]["parallel_tool_calls"], True)
         call, = result.tool_calls
         self.assertEqual(call.id, "call_1")
         self.assertEqual(call.function.name, "web_search")
