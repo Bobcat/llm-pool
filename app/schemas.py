@@ -141,6 +141,10 @@ class ResponseRequest(BaseModel):
     messages: list[Message] | None = None
     instructions: str | None = None
     tools: list[FunctionTool] = Field(default_factory=list)
+    parallel_tool_calls: bool = Field(
+        default=False,
+        description="Allow a vllm_serve model to return multiple tool calls in one response.",
+    )
     fairness_key: str | None = Field(default=None, max_length=128)
     source_lang_code: str | None = Field(
         default=None,

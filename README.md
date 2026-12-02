@@ -260,6 +260,7 @@ the latest usage reported by vLLM before the disconnect.
 | `input` | `string \| array` | conditional | none | Single-turn input. Provide either `input` or `messages`. |
 | `messages` | `array` | conditional | none | Multi-turn conversation. The final message has role `user` or, for tool-enabled streaming models, `tool`. See `capabilities.multi_turn`. |
 | `tools` | `array` | no | `[]` | Function definitions for native SSE. Requires `stream: true` and `capabilities.tool_calling`. |
+| `parallel_tool_calls` | `boolean` | no | `false` | Set to `true` to allow more than one call per response when `tools` is set. |
 | `instructions` | `string \| null` | no | `null` | System prompt or high-level guidance. Omit for `translategemma_template`. |
 | `source_lang_code` | `string \| null` | no | `null` | Source language for translation models. For `translategemma_template`, omit it or use `"auto"`/`"mixed"` to translate mixed-source input. |
 | `target_lang_code` | `string \| null` | no | `null` | Required for `prompt_format: "translategemma_template"`. |
@@ -431,11 +432,11 @@ models. A request to a model without tool support returns HTTP 400 with
 `tools_unsupported` before it enters the queue.
 
 vLLM chooses whether to call a tool. The terminal SSE event `response.completed`
-includes `tool_calls` when the model made a call. Repeat the call in an `assistant`
-message with its `tool_calls` array and string `content`. Add a `tool` message
-with the matching `tool_call_id` and the result as string `content`. Send this
-history in a new streaming request to continue the conversation. Include `tools` again
-if the model may make another call.
+includes `tool_calls` when the model made any calls. Repeat all calls in one
+`assistant` message with the `tool_calls` array and string `content`. Add one
+`tool` message per call, with the matching `tool_call_id` and the result as
+string `content`. Send this history in a new streaming request. Include `tools`
+again if the model may make another call.
 
 ## Configuration
 

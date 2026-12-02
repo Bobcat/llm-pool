@@ -588,7 +588,7 @@ class VllmServeEngine:
         if request.tools:
             payload["tools"] = [tool.model_dump() for tool in request.tools]
             payload["tool_choice"] = "auto"
-            payload["parallel_tool_calls"] = False
+            payload["parallel_tool_calls"] = request.parallel_tool_calls
         enable_thinking = _resolve_request_enable_thinking(
             request,
             runtime.config.enable_thinking,

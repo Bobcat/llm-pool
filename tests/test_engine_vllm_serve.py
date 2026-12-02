@@ -313,21 +313,54 @@ class VllmServeEngineTests(unittest.TestCase):
         self.assertEqual(result.metrics.engine_output_tokens, 2)
         self.assertEqual(result.metrics.engine_finish_reason, "cancelled")
 
-    def test_stream_assembles_tool_calls_and_accepts_tool_results(self) -> None:
+    def test_stream_parallel_flag_defaults_to_false_and_is_only_sent_with_tools(self) -> None:
+        engine = self._engine()
+        definition = {
+            "type": "function",
+            "function": {"name": "search", "description": "Search", "parameters": {}},
+        }
+        for options, tools in (
+            ({}, [definition]),
+            ({"parallel_tool_calls": False}, [definition]),
+            ({"parallel_tool_calls": True}, []),
+        ):
+            with self.subTest(options=options, has_tools=bool(tools)):
+                request = ResponseRequest(model="gemma4", input="Hello", stream=True, tools=tools, **options)
+                upstream = FakeStreamingResponse([
+                    {"choices": [{"delta": {"content": "Hello"}, "finish_reason": "stop"}]},
+                    "[DONE]",
+                ])
+                captured = {}
+                with mock.patch.object(engine, "_open_stream", side_effect=self._fake_open_stream(upstream, captured)):
+                    engine.stream(request, lambda _event: True, CancellationToken())
+
+                payload = captured["payload"]
+                if tools:
+                    self.assertIs(payload["parallel_tool_calls"], False)
+                else:
+                    self.assertTrue({"tools", "tool_choice", "parallel_tool_calls"}.isdisjoint(payload))
+
+    def test_stream_assembles_interleaved_tool_calls_and_accepts_both_results(self) -> None:
         engine = self._engine()
         captured = {}
         definition = {
             "type": "function",
             "function": {"name": "web_search", "description": "Search", "parameters": {"type": "object"}},
         }
-        request = ResponseRequest(model="gemma4", input="Search the web", tools=[definition], stream=True)
+        request = ResponseRequest(
+            model="gemma4", input="Search the web", tools=[definition], stream=True,
+            parallel_tool_calls=True,
+        )
         upstream = FakeStreamingResponse([
             {"choices": [{"delta": {"tool_calls": [
+                {"index": 1, "id": "call_2", "type": "function",
+                 "function": {"name": "web_search", "arguments": '{"query": '}},
                 {"index": 0, "id": "call_1", "type": "function",
                  "function": {"name": "web_search", "arguments": '{"query": '}},
             ]}}]},
             {"choices": [{"delta": {"tool_calls": [
-                {"index": 0, "function": {"arguments": '"example"}'}},
+                {"index": 1, "function": {"arguments": '"match"}'}},
+                {"index": 0, "function": {"arguments": '"weather"}'}},
             ]}, "finish_reason": "tool_calls"}]},
             "[DONE]",
         ])
@@ -336,15 +369,17 @@ class VllmServeEngineTests(unittest.TestCase):
 
         self.assertEqual(captured["payload"]["tools"], [definition])
         self.assertEqual(captured["payload"]["tool_choice"], "auto")
-        call, = result.tool_calls
-        self.assertEqual(call.id, "call_1")
-        self.assertEqual(call.function.name, "web_search")
-        self.assertEqual(json.loads(call.function.arguments), {"query": "example"})
+        self.assertIs(captured["payload"]["parallel_tool_calls"], True)
+        self.assertEqual(
+            [(call.id, call.function.name, json.loads(call.function.arguments)) for call in result.tool_calls],
+            [("call_1", "web_search", {"query": "weather"}), ("call_2", "web_search", {"query": "match"})],
+        )
 
         messages = [
             {"role": "user", "content": "Search the web"},
-            {"role": "assistant", "content": "", "tool_calls": [call.model_dump()]},
-            {"role": "tool", "tool_call_id": call.id, "content": "results"},
+            {"role": "assistant", "content": "", "tool_calls": [call.model_dump() for call in result.tool_calls]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "weather results"},
+            {"role": "tool", "tool_call_id": "call_2", "content": "match results"},
         ]
         continuation = ResponseRequest(model="gemma4", messages=messages, stream=True)
         payload = engine._chat_messages(continuation)
