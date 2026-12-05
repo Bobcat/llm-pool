@@ -25,6 +25,7 @@ class DecodingParams(BaseModel):
     top_k: int | None = Field(default=None, ge=1, le=200)
     top_p: float | None = Field(default=None, gt=0.0, le=1.0)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    presence_penalty: float | None = Field(default=None, ge=-2.0, le=2.0)
     repetition_penalty: float | None = Field(default=None, ge=0.0, le=4.0)
     max_tokens: int | None = Field(default=None, ge=1, le=MAX_OUTPUT_TOKENS)
     stop: list[str] | None = None
