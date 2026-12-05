@@ -139,6 +139,7 @@ Request error codes include:
 - `file_input_unsupported`
 - `modality_unsupported`
 - `thinking_unsupported`
+- `presence_penalty_unsupported`
 - `response_format_unsupported`
 - `fairness_key_queue_full`
 - `executor_queue_full`
@@ -148,6 +149,13 @@ Requests may optionally include `thinking: "default" | "enabled" | "disabled"`.
 accepted only when the selected model advertises those values in
 `capabilities.thinking_modes`; otherwise the request is rejected with
 `400 thinking_unsupported`.
+
+An explicit `decoding.presence_penalty` from -2 to 2 is forwarded for
+`vllm_serve` requests. Other model backends reject it. Omit the field to
+leave sampling unchanged. For Qwen 4 builds that implement the vLLM
+reasoning controls, configure `reasoning_efforts` with the verified subset
+of `none`, `low`, `high`, and `xhigh`. Use `none`, not `off`, for the
+vLLM API.
 
 `response_format` accepts strict JSON Schema output for non-streaming
 `vllm_serve` requests. Other backends reject it with

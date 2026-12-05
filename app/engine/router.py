@@ -238,6 +238,12 @@ class ModelRouterEngine:
                 message=f"model {request.model!r} does not support request-level thinking",
             )
         self._validate_reasoning_controls(request, model_settings)
+        if request.decoding.presence_penalty is not None and state.resolved_backend != "vllm_serve":
+            raise RequestAdmissionError(
+                code="presence_penalty_unsupported",
+                status_code=400,
+                message=f"model {request.model!r} does not support presence_penalty",
+            )
         # Against the settings the running server was launched with, which a load override
         # such as vllm_max_pixels may have changed; a loaded model always records them.
         self._validate_mm_processor_kwargs(
