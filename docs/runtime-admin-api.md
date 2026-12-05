@@ -151,11 +151,12 @@ accepted only when the selected model advertises those values in
 `400 thinking_unsupported`.
 
 An explicit `decoding.presence_penalty` from -2 to 2 is forwarded for
-`vllm_serve` requests. Other model backends reject it. Omit the field to
-leave sampling unchanged. For Qwen 4 builds that implement the vLLM
-reasoning controls, configure `reasoning_efforts` with the verified subset
-of `none`, `low`, `high`, and `xhigh`. Use `none`, not `off`, for the
-vLLM API.
+`vllm_serve` requests. Other backends return `400 presence_penalty_unsupported`.
+Omit the field to leave sampling unchanged.
+
+For Qwen 4 builds that implement the vLLM reasoning controls, configure
+`reasoning_efforts` with the verified subset of `none`, `low`, `high`, and
+`xhigh`. Use `none`, not `off`, for the vLLM API.
 
 `response_format` accepts strict JSON Schema output for non-streaming
 `vllm_serve` requests. Other backends reject it with
