@@ -273,7 +273,7 @@ the latest usage reported by vLLM before the disconnect.
 | `thinking_token_budget` | `int \| null` | no | `null` | Upper bound for thinking tokens. Supported only when `capabilities.thinking_token_budget` is present; it must be less than `decoding.max_tokens`. |
 | `response_format` | `object \| null` | no | `null` | Strict JSON Schema output. Supported only by non-streaming `vllm_serve` requests. |
 | `mm_processor_kwargs` | `object \| null` | no | `null` | Per-request multimodal processor values, `{key: positive int}`, forwarded to vLLM. Supported only by `vllm_serve` models; each key must be configured in the model's `vllm_mm_processor_kwargs` (with any load override applied), and each value may lower, not raise, the configured one. The pool checks only that ceiling: a model may accept fewer values below it (Gemma 4's `max_soft_tokens`: 70, 140, 280, 560, 1120), and vLLM rejects the others. |
-| `decoding` | `object` | no | `{}` | Omitted subfields fall back to `engine.decoding` defaults. |
+| `decoding` | `object` | no | `{}` | Omitted subfields use `engine.decoding` defaults where defined. |
 
 `fairness_key` is used only for queueing inside `llm-pool`. The selected model
 never receives it. Use a small, stable set of keys; do not create a new key for
@@ -287,11 +287,12 @@ Supported `decoding` fields:
 | `top_k` | `int` | Used by CT2, ExLlamaV3, `llama_cpp`, `trtllm_serve`, `sglang_serve`, vLLM, and `vllm_serve`; ignored by `llama_server`, `openai_remote`, and `anthropic_remote`. |
 | `top_p` | `float` | Sampling control where supported. |
 | `temperature` | `float` | Sampling control where supported. |
+| `presence_penalty` | `float` | From -2 to 2, inclusive. Forwarded only by `vllm_serve`. Other backends return `400 presence_penalty_unsupported`. No `engine.decoding` default. |
 | `repetition_penalty` | `float` | Repetition penalty where supported. |
 | `max_tokens` | `int` | Maximum generated output tokens. |
 | `stop` | `list[string]` | Extra stop strings merged with model-format stop strings where applicable. |
 
-Remote OpenAI-compatible models map `temperature`, `top_p`, `max_tokens`, and `stop` to upstream Chat Completions requests. Other decoding fields are accepted for schema compatibility and ignored.
+Remote OpenAI-compatible models map `temperature`, `top_p`, `max_tokens`, and `stop` to upstream Chat Completions requests. They accept and ignore `beam_size`, `top_k`, and `repetition_penalty`. An explicit `presence_penalty` is rejected as described above.
 Anthropic V1 maps `max_tokens` and `stop` to native Messages API fields. With API version `2026-10-21`, the adapter accepts and ignores `temperature`, `top_p`, `top_k`, `beam_size`, and `repetition_penalty`.
 
 At `temperature: 0`, vLLM uses greedy decoding and disables top-k and top-p

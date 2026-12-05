@@ -1036,6 +1036,38 @@ class VllmServeEngineTests(unittest.TestCase):
         self.assertEqual([body.get("stream", False) for body in bodies], [False, True])
         self.assertEqual([body["mm_processor_kwargs"] for body in bodies], [kwargs, kwargs])
 
+    def test_qwen_reasoning_effort_and_presence_penalty_are_opt_in(self) -> None:
+        engine = vllm_serve_module.VllmServeEngine.__new__(
+            vllm_serve_module.VllmServeEngine
+        )
+        engine.decoding_defaults = DecodingDefaults()
+        runtime = mock.Mock(
+            remote_model="qwen4",
+            config=ModelSettings(
+                model_path=None,
+                backend="vllm_serve",
+                prompt_format="qwen3_template",
+                reasoning_efforts=("none", "low", "high", "xhigh"),
+            ),
+        )
+        for effort, penalty in ((None, None), ("none", 1.5), ("high", 0.0)):
+            with self.subTest(effort=effort):
+                request = ResponseRequest(
+                    model="qwen4", input="Hello", reasoning_effort=effort,
+                    decoding=DecodingParams(presence_penalty=penalty),
+                )
+                payload = engine._chat_completions_payload(
+                    runtime=runtime, request=request,
+                    decoding=engine._resolve_decoding(request.decoding),
+                )
+                self.assertNotIn("chat_template_kwargs", payload)
+                if effort is None:
+                    self.assertNotIn("reasoning_effort", payload)
+                    self.assertNotIn("presence_penalty", payload)
+                else:
+                    self.assertEqual(payload["reasoning_effort"], effort)
+                    self.assertEqual(payload["presence_penalty"], penalty)
+
     def test_gemma4_default_thinking_uses_model_configuration(self) -> None:
         engine = vllm_serve_module.VllmServeEngine.__new__(
             vllm_serve_module.VllmServeEngine
