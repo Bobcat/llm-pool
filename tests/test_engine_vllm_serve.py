@@ -128,6 +128,7 @@ class VllmServeEngineTests(unittest.TestCase):
         engine._models = {
             "gemma4": mock.Mock(
                 remote_model="gemma4",
+                context_window=None,
                 config=ModelSettings(model_path=None, backend="vllm_serve"),
             )
         }
@@ -170,6 +171,7 @@ class VllmServeEngineTests(unittest.TestCase):
         engine.decoding_defaults = DecodingDefaults()
         runtime = mock.Mock(
             remote_model="gemma4",
+            context_window=20480,
             config=ModelSettings(
                 model_path=None,
                 backend="vllm_serve",
@@ -210,7 +212,10 @@ class VllmServeEngineTests(unittest.TestCase):
                 {
                     "id": "chat-1",
                     "choices": [],
-                    "usage": {"prompt_tokens": 10, "completion_tokens": 3},
+                    "usage": {
+                        "prompt_tokens": 10, "completion_tokens": 3,
+                        "prompt_tokens_details": {"cached_tokens": 0},
+                    },
                 },
                 "[DONE]",
             ]
@@ -266,6 +271,8 @@ class VllmServeEngineTests(unittest.TestCase):
         self.assertEqual(result.text, "Hello")
         self.assertEqual(result.reasoning_text, "Check.")
         self.assertEqual(result.metrics.engine_prompt_tokens, 10)
+        self.assertEqual(result.metrics.engine_context_window, 20480)
+        self.assertEqual(result.metrics.engine_cached_prompt_tokens, 0)
         self.assertEqual(result.metrics.engine_output_tokens, 3)
         self.assertEqual(result.metrics.engine_finish_reason, "stop")
         self.assertEqual(
@@ -376,14 +383,19 @@ class VllmServeEngineTests(unittest.TestCase):
         )
 
         messages = [
+            {"role": "user", "content": "Hello"},
+            {"role": "assistant", "content": "Hi"},
+            {"role": "system", "content": "Current turn context"},
             {"role": "user", "content": "Search the web"},
             {"role": "assistant", "content": "", "tool_calls": [call.model_dump() for call in result.tool_calls]},
             {"role": "tool", "tool_call_id": "call_1", "content": "weather results"},
             {"role": "tool", "tool_call_id": "call_2", "content": "match results"},
         ]
-        continuation = ResponseRequest(model="gemma4", messages=messages, stream=True)
+        continuation = ResponseRequest(
+            model="gemma4", instructions="Answer briefly.", messages=messages, stream=True,
+        )
         payload = engine._chat_messages(continuation)
-        self.assertEqual(payload[1:], messages)
+        self.assertEqual(payload, [{"role": "system", "content": "Answer briefly."}, *messages])
 
     def test_stream_rejects_invalid_tool_fragments_and_duplicate_ids(self) -> None:
         request = ResponseRequest(
@@ -1098,6 +1110,7 @@ class VllmServeEngineTests(unittest.TestCase):
         engine.decoding_defaults = DecodingDefaults()
         runtime = mock.Mock(
             remote_model="gemma4",
+            context_window=None,
             config=ModelSettings(
                 model_path=None,
                 backend="vllm_serve",
@@ -1138,6 +1151,7 @@ class VllmServeEngineTests(unittest.TestCase):
         engine.decoding_defaults = DecodingDefaults()
         runtime = mock.Mock(
             remote_model="gemma4",
+            context_window=None,
             config=ModelSettings(
                 model_path=None,
                 backend="vllm_serve",
@@ -1176,6 +1190,7 @@ class VllmServeEngineTests(unittest.TestCase):
         engine._models = {
             "gemma4": mock.Mock(
                 remote_model="gemma4",
+                context_window=None,
                 config=ModelSettings(
                     model_path=None,
                     backend="vllm_serve",
@@ -1265,7 +1280,10 @@ class VllmServeEngineTests(unittest.TestCase):
         def fake_urlopen(request, *, timeout):
             if request.full_url == "http://127.0.0.1:18090/v1/models":
                 captured["health_timeout"] = timeout
-                return FakeResponse({"data": [{"id": "gemma-local"}]})
+                return FakeResponse({"data": [
+                    {"id": "other-model", "max_model_len": 4096},
+                    {"id": "gemma-local", "max_model_len": 20480},
+                ]})
             captured["chat_url"] = request.full_url
             captured["chat_headers"] = dict(request.header_items())
             captured["chat_timeout"] = timeout
@@ -1276,6 +1294,7 @@ class VllmServeEngineTests(unittest.TestCase):
                     "usage": {
                         "prompt_tokens": 11,
                         "completion_tokens": 3,
+                        "prompt_tokens_details": {"cached_tokens": 7},
                     },
                 }
             )
@@ -1413,6 +1432,8 @@ class VllmServeEngineTests(unittest.TestCase):
         self.assertEqual(result.text, "looks good")
         self.assertEqual(result.metrics.engine_prompt_tokens, 11)
         self.assertEqual(result.metrics.engine_output_tokens, 3)
+        self.assertEqual(result.metrics.engine_context_window, 20480)
+        self.assertEqual(result.metrics.engine_cached_prompt_tokens, 7)
         self.assertTrue(process.terminated)
         self.assertFalse(process.killed)
 

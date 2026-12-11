@@ -56,6 +56,7 @@ class VllmServeModelRuntime:
     timeout_s: float
     api_key: str | None
     stop_timeout_s: float
+    context_window: int | None = None
 
     def close(self) -> None:
         if self.process.poll() is not None:
@@ -120,7 +121,7 @@ class VllmServeEngine:
         reasoning = message.get("reasoning")
         reasoning_text = reasoning if isinstance(reasoning, str) and reasoning else None
         finish_reason = _chat_completion_finish_reason(response_payload)
-        prompt_tokens, output_tokens = self._extract_usage(response_payload)
+        prompt_tokens, output_tokens, cached_tokens = self._extract_usage(response_payload)
         tokens_per_second = None
         if output_tokens is not None and wall_s > 0.0:
             tokens_per_second = output_tokens / wall_s
@@ -132,6 +133,8 @@ class VllmServeEngine:
                 backend_inference_wall_ms=wall_s * 1000.0,
                 engine_prompt_tokens=prompt_tokens,
                 engine_output_tokens=output_tokens,
+                engine_cached_prompt_tokens=cached_tokens,
+                engine_context_window=runtime.context_window,
                 engine_finish_reason=finish_reason,
                 engine_tokens_per_second=tokens_per_second,
             ),
@@ -167,6 +170,7 @@ class VllmServeEngine:
         metadata: dict[str, object] = {}
         prompt_tokens: int | None = None
         output_tokens: int | None = None
+        cached_tokens: int | None = None
         finish_reason: str | None = None
         saw_done = False
         text_started = False
@@ -226,11 +230,13 @@ class VllmServeEngine:
                     )
 
                 self._merge_stream_metadata(metadata, chunk)
-                chunk_prompt_tokens, chunk_output_tokens = self._extract_usage(chunk)
+                chunk_prompt_tokens, chunk_output_tokens, chunk_cached_tokens = self._extract_usage(chunk)
                 if chunk_prompt_tokens is not None:
                     prompt_tokens = chunk_prompt_tokens
                 if chunk_output_tokens is not None:
                     output_tokens = chunk_output_tokens
+                if chunk_cached_tokens is not None:
+                    cached_tokens = chunk_cached_tokens
 
                 choices = chunk.get("choices")
                 if not isinstance(choices, list) or not choices:
@@ -352,6 +358,8 @@ class VllmServeEngine:
                 backend_inference_wall_ms=wall_s * 1000.0,
                 engine_prompt_tokens=prompt_tokens,
                 engine_output_tokens=output_tokens,
+                engine_cached_prompt_tokens=cached_tokens,
+                engine_context_window=runtime.context_window,
                 engine_finish_reason=finish_reason,
                 engine_tokens_per_second=tokens_per_second,
             ),
@@ -566,7 +574,14 @@ class VllmServeEngine:
             method="GET",
         )
         with urlopen(request, timeout=1.0) as response:
-            response.read()
+            payload = json.load(response)
+        entries = payload.get("data") if isinstance(payload, dict) else None
+        for entry in entries if isinstance(entries, list) else ():
+            if isinstance(entry, dict) and entry.get("id") == runtime.remote_model:
+                limit = entry.get("max_model_len")
+                if type(limit) is int and limit > 0:
+                    runtime.context_window = limit
+                break
 
     def _chat_completions_payload(
         self,
@@ -923,16 +938,18 @@ class VllmServeEngine:
             message="vllm serve chat completion message content was not text",
         )
 
-    def _extract_usage(self, payload: dict[str, object]) -> tuple[int | None, int | None]:
+    def _extract_usage(self, payload: dict[str, object]) -> tuple[int | None, int | None, int | None]:
         usage = payload.get("usage")
         if not isinstance(usage, dict):
-            return None, None
+            return None, None, None
         prompt_tokens = self._coerce_int(usage.get("prompt_tokens"))
         output_tokens = self._coerce_int(usage.get("completion_tokens"))
         total_tokens = self._coerce_int(usage.get("total_tokens"))
         if output_tokens is None and prompt_tokens is not None and total_tokens is not None:
             output_tokens = max(0, total_tokens - prompt_tokens)
-        return prompt_tokens, output_tokens
+        details = usage.get("prompt_tokens_details")
+        cached_tokens = self._coerce_int(details.get("cached_tokens")) if isinstance(details, dict) else None
+        return prompt_tokens, output_tokens, cached_tokens
 
     def _log_unsupported_decoding(self, request: ResponseRequest) -> None:
         ignored: dict[str, object] = {}

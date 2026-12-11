@@ -97,6 +97,12 @@ async def _native_stream_response(
     raw_request: Request | None = None,
 ):
     completed = False
+    max_wait = request.stream_batch_ms / 1000
+    seen: set[str] = set()
+    pending_type = ""
+    pending = ""
+    flush_at = 0.0
+    loop = asyncio.get_running_loop()
     poll_disconnect = False
     if raw_request is not None:
         spec_version = raw_request.scope.get("asgi", {}).get("spec_version", "2.0")
@@ -114,17 +120,24 @@ async def _native_stream_response(
             ):
                 return
             event = stream.poll()
+            if pending and (
+                loop.time() >= flush_at
+                or (event is not None and (event.type != pending_type or len(pending) + len(event.delta) > 256))
+                or (event is None and stream.done)
+            ):
+                yield _sse_event(f"response.{pending_type}", {"id": response_id, "delta": pending})
+                pending = ""
+                if event is None:
+                    continue
             if event is not None:
-                if event.type == "reasoning_text.delta":
-                    yield _sse_event(
-                        "response.reasoning_text.delta",
-                        {"id": response_id, "delta": event.delta},
-                    )
+                if not max_wait or event.type not in seen or len(event.delta) >= 256:
+                    seen.add(event.type)
+                    yield _sse_event(f"response.{event.type}", {"id": response_id, "delta": event.delta})
                 else:
-                    yield _sse_event(
-                        "response.output_text.delta",
-                        {"id": response_id, "delta": event.delta},
-                    )
+                    if not pending:
+                        pending_type = event.type
+                        flush_at = loop.time() + max_wait
+                    pending += event.delta
                 continue
             if stream.done:
                 result = stream.result()
@@ -144,7 +157,7 @@ async def _native_stream_response(
                 yield _sse_event("response.completed", payload)
                 completed = True
                 return
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(min(0.01, max(0, flush_at - loop.time())) if pending else 0.01)
     except BackendExecutionError as exc:
         yield _sse_event(
             "response.failed",

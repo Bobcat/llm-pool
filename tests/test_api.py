@@ -148,6 +148,30 @@ class ApiTests(unittest.TestCase):
                     response = client.post("/v1/responses", json={"model": "test-model", "stream": True, **fields})
                     self.assertEqual(response.status_code, 422, response.text)
 
+    def test_ordered_system_message_validation_and_admission(self) -> None:
+        user = {"role": "user", "content": "Hello"}
+        system = {"role": "system", "content": "Current turn context"}
+        with self._create_client() as client:
+            for stream in (False, True):
+                with self.subTest(stream=stream):
+                    response = client.post("/v1/responses", json={
+                        "model": "test-model", "messages": [system, user], "stream": stream,
+                    })
+                    self.assertEqual(response.status_code, 400, response.text)
+                    self.assertEqual(response.json()["detail"]["code"], "ordered_system_messages_unsupported")
+            for messages in ([user, system], [{**system, "content": [{"type": "text", "text": "Hi"}]}, user]):
+                response = client.post("/v1/responses", json={"model": "test-model", "messages": messages})
+                self.assertEqual(response.status_code, 422, response.text)
+
+    def test_stream_batch_ms_requires_stream_and_stays_within_bounds(self) -> None:
+        with self._create_client() as client:
+            for stream, batch_ms in ((False, 1), (True, -1), (True, 101)):
+                with self.subTest(stream=stream, batch_ms=batch_ms):
+                    response = client.post("/v1/responses", json={
+                        "model": "test-model", "input": "Hello", "stream": stream, "stream_batch_ms": batch_ms,
+                    })
+                    self.assertEqual(response.status_code, 422, response.text)
+
     def test_json_response_mode_returns_response_envelope(self) -> None:
         client = self._create_client()
 
@@ -410,6 +434,103 @@ class ApiTests(unittest.TestCase):
 
         self.assertIn("event: response.created", created)
         self.assertTrue(stream.cancelled)
+
+    def test_native_stream_batches_deltas_and_flushes_while_engine_is_idle(self) -> None:
+        main = importlib.import_module("app.main")
+        from app.engine.scheduler import EngineStreamEvent
+        from app.schemas import EngineResult
+
+        async def check() -> None:
+            fragments = [EngineStreamEvent("output_text.delta", text) for text in ("A", " b", "c")]
+            stream = mock.Mock(done=False)
+            stream.poll.side_effect = lambda: fragments.pop(0) if fragments else None
+            stream.result.return_value = EngineResult(text="A bc!")
+            response = main._native_stream_response(
+                "id", main.ResponseRequest(model="stub", input="Hi", stream=True, stream_batch_ms=20), stream,
+            )
+            try:
+                self.assertIn("response.created", await anext(response))
+                self.assertIn('"delta": "A"', await anext(response))
+                self.assertIn('"delta": " bc"', await asyncio.wait_for(anext(response), 1))
+                fragments.append(EngineStreamEvent("output_text.delta", "!"))
+                stream.done = True
+                self.assertIn('"delta": "!"', await anext(response))
+                self.assertIn("response.metrics", await anext(response))
+                self.assertIn("response.completed", await anext(response))
+                self.assertIsNone(await anext(response, None))
+                stream.cancel.assert_not_called()
+            finally:
+                await response.aclose()
+
+        asyncio.run(check())
+
+    def test_native_batch_preserves_event_order_and_tool_calls(self) -> None:
+        main = importlib.import_module("app.main")
+        from app.engine.scheduler import EngineStreamEvent
+        from app.schemas import EngineResult, ToolCall
+
+        fragments = iter(EngineStreamEvent(kind, delta) for kind, delta in (
+            ("reasoning_text.delta", "R"),
+            ("reasoning_text.delta", "1"),
+            ("reasoning_text.delta", "2"),
+            ("output_text.delta", "A"),
+            ("output_text.delta", "b"),
+            ("output_text.delta", "x" * 256),
+            ("output_text.delta", "c"),
+        ))
+        call = ToolCall.model_validate({
+            "id": "call_1", "function": {"name": "lookup", "arguments": "{}"},
+        })
+        stream = mock.Mock(done=True)
+        stream.poll.side_effect = lambda: next(fragments, None)
+        stream.result.return_value = EngineResult(
+            text="Ab" + "x" * 256 + "c", reasoning_text="R12", tool_calls=(call,),
+        )
+
+        async def collect():
+            return [
+                event async for event in main._native_stream_response(
+                    "id", main.ResponseRequest(model="stub", input="Hi", stream=True, stream_batch_ms=100), stream,
+                )
+            ]
+
+        events = [event.splitlines() for event in asyncio.run(collect())]
+        self.assertEqual([lines[0] for lines in events], [
+            "event: response.created",
+            *["event: response.reasoning_text.delta"] * 2,
+            *["event: response.output_text.delta"] * 4,
+            "event: response.metrics",
+            "event: response.completed",
+        ])
+        payloads = [json.loads(lines[1].removeprefix("data: ")) for lines in events]
+        self.assertEqual([payload["delta"] for payload in payloads[1:-2]], ["R", "12", "A", "b", "x" * 256, "c"])
+        self.assertEqual(payloads[-1]["tool_calls"], [call.model_dump()])
+        stream.cancel.assert_not_called()
+
+    def test_native_batch_stops_on_disconnect_with_pending_text(self) -> None:
+        main = importlib.import_module("app.main")
+        from app.engine.scheduler import EngineStreamEvent
+
+        raw_request = mock.Mock(scope={"asgi": {"spec_version": "2.4"}})
+        raw_request.is_disconnected = mock.AsyncMock(side_effect=[False, False, True])
+        stream = mock.Mock(done=False)
+        stream.poll.side_effect = [EngineStreamEvent("output_text.delta", text) for text in ("A", "b")]
+
+        async def collect():
+            return [
+                event async for event in main._native_stream_response(
+                    "id", main.ResponseRequest(model="stub", input="Hi", stream=True, stream_batch_ms=100),
+                    stream, raw_request,
+                )
+            ]
+
+        events = asyncio.run(collect())
+        self.assertEqual(len(events), 2)
+        self.assertIn("event: response.created", events[0])
+        self.assertIn('"delta": "A"', events[1])
+        self.assertEqual(stream.poll.call_count, 2)
+        stream.result.assert_not_called()
+        stream.cancel.assert_called_once_with()
 
     def test_native_stream_serializes_post_admission_failures(self) -> None:
         main = importlib.import_module("app.main")
