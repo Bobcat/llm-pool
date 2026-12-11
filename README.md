@@ -210,6 +210,7 @@ Response:
     "engine_prompt_tokens": 47,
     "engine_cached_prompt_tokens": null,
     "engine_output_tokens": 23,
+    "engine_context_window": null,
     "engine_finish_reason": "stop",
     "engine_tokens_per_second": 166.2
   }
@@ -222,6 +223,11 @@ extensible object. Chat-completions backends place stable, non-content upstream
 fields in `metadata.upstream_response`; generated message text and token-level
 logs stay out because they can duplicate prompt or output content.
 
+For `vllm_serve`, `engine_context_window` is the loaded model's effective token
+limit. The pool starts vLLM with `--enable-prompt-tokens-details` to report
+cached prompt tokens as `engine_cached_prompt_tokens`. Each value is `null`
+when vLLM does not report it.
+
 `stream: true` returns Server-Sent Events. It emits:
 
 - `response.created`
@@ -233,8 +239,12 @@ logs stay out because they can duplicate prompt or output content.
 `response.completed.finish_reason` matches `metrics.engine_finish_reason`. Concatenated
 `response.output_text.delta` values equal `response.completed.output_text`.
 
-`vllm_serve` provides live backend-native streaming. The pool forwards text and reasoning
-deltas as vLLM generates them. Closing the client response closes the upstream vLLM stream,
+`vllm_serve` provides live backend-native streaming. By default the pool forwards each delta
+as vLLM generates it. With `stream_batch_ms`, the first delta of each kind still goes out
+immediately. Later adjacent deltas of the same kind can share a buffer of up to
+256 characters. A single delta of 256 characters or more goes out immediately.
+The wait starts when the pool picks up a delta. The pool flushes before changing
+kind or sending the final events. Closing the client response closes the upstream vLLM stream,
 releases the runtime slot, and charges fairness only for the time used before cancellation.
 A request cancelled while it is still queued is removed without a fairness charge. Other
 backends still use the service-side path, which divides the completed response into SSE deltas.
@@ -268,6 +278,7 @@ the latest usage reported by vLLM before the disconnect.
 | `fairness_key` | `string \| null` | no | `null` | Stable client or work-category name. It is trimmed and limited to 128 characters. Requests without a key share one queue. |
 | `prompt_cache_key` | `string \| null` | no | `null` | Stable conversation or task key used as a remote prompt-cache hint. It is forwarded only when the selected remote model opts in. It does not replace `messages`. |
 | `stream` | `boolean` | no | `false` | `false` returns one JSON response; `true` returns SSE events. |
+| `stream_batch_ms` | `int` | no | `0` | Buffer adjacent native SSE deltas for up to 100 ms. Set a value from `1` to `100` to opt in on `vllm_serve`. Nonzero requires `stream: true`. |
 | `thinking` | `"default" \| "enabled" \| "disabled"` | no | `"default"` | Request-level thinking override. Accepted values are advertised per model in `capabilities.thinking_modes`. |
 | `reasoning_effort` | `string \| null` | no | `null` | Provider-defined thinking level. Accepted values are advertised in `capabilities.reasoning_efforts`; a non-`none` effort enables thinking. |
 | `thinking_token_budget` | `int \| null` | no | `null` | Upper bound for thinking tokens. Supported only when `capabilities.thinking_token_budget` is present; it must be less than `decoding.max_tokens`. |
@@ -405,7 +416,8 @@ Instead of single-turn `input`, a request can provide `messages`:
 Rules:
 
 - Ordinary turns use `user` and `assistant` roles. Tool-enabled streams also accept `tool` messages.
-- `instructions` carries the system prompt.
+- `instructions` carries the leading system prompt. On `vllm_serve`, a text-only `system` message in `messages` stays at its supplied position after that leading prompt. Other backends reject this role with `ordered_system_messages_unsupported`.
+- A `system` message cannot come between a tool call and its results or split its results.
 - The final message is either a `user` message or a tool result.
 - a message `content` may be a plain string or a text/image/audio content array.
 - `capabilities.multi_turn` tells clients whether the selected model accepts this path.
@@ -1213,6 +1225,7 @@ Additional fields may include:
 - `engine_prompt_tokens`
 - `engine_cached_prompt_tokens`
 - `engine_output_tokens`
+- `engine_context_window`
 - `engine_tokens_per_second`
 - `engine_outside_backend_wall_ms`
 

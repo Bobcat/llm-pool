@@ -217,6 +217,14 @@ class ModelRouterEngine:
                 status_code=403,
                 message="remote execution is not allowed for this request",
             )
+        if state.resolved_backend != "vllm_serve" and any(
+            message.role == "system" for message in request.messages or ()
+        ):
+            raise RequestAdmissionError(
+                code="ordered_system_messages_unsupported",
+                status_code=400,
+                message=f"model {request.model!r} does not support ordered system messages",
+            )
         if request.has_file_content and not _model_supports_file_inputs(
             state.resolved_backend,
             model_settings.remote_file_mode,

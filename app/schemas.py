@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from dataclasses import field
+from itertools import pairwise
 from typing import Annotated
 from typing import Any
 from typing import Literal
@@ -114,18 +115,19 @@ class ToolCall(BaseModel):
 class Message(BaseModel):
     """A single message in a multi-turn conversation.
 
-    The system prompt is carried by ``ResponseRequest.instructions``, so only
-    dialogue roles appear here. ``content`` mirrors ``input``: plain text or a
-    list of text/image/audio content items.
+    ``ResponseRequest.instructions`` is the leading system prompt. vLLM Serve
+    also accepts ordered system messages, for example turn-specific context.
     """
 
-    role: Literal["user", "assistant", "tool"]
+    role: Literal["system", "user", "assistant", "tool"]
     content: str | list[ContentItem]
     tool_calls: list[ToolCall] = Field(default_factory=list)
     tool_call_id: str | None = Field(default=None, min_length=1)
 
     @model_validator(mode="after")
     def _validate_tool_message(self) -> "Message":
+        if self.role == "system" and not isinstance(self.content, str):
+            raise ValueError("system messages require text content")
         if self.role == "tool":
             if self.tool_call_id is None or not isinstance(self.content, str):
                 raise ValueError("tool messages require a tool_call_id and text content")
@@ -161,6 +163,10 @@ class ResponseRequest(BaseModel):
     allow_remote: bool = False
     prompt_cache_key: str | None = Field(default=None, min_length=1)
     stream: bool = False
+    stream_batch_ms: int = Field(
+        default=0, ge=0, le=100,
+        description="Maximum wait to combine consecutive text deltas after the first delta. Zero disables batching.",
+    )
     thinking: ThinkingMode = "default"
     reasoning_effort: str | None = Field(default=None, min_length=1, max_length=32)
     thinking_token_budget: int | None = Field(default=None, ge=1, le=MAX_OUTPUT_TOKENS)
@@ -218,6 +224,8 @@ class ResponseRequest(BaseModel):
 
     @model_validator(mode="after")
     def _require_input_or_messages(self) -> "ResponseRequest":
+        if self.stream_batch_ms and not self.stream:
+            raise ValueError("stream_batch_ms requires stream=true")
         if self.response_format is not None and self.stream:
             raise ValueError("response_format is not supported with stream=true")
         if self.uses_tools and not self.stream:
@@ -227,6 +235,11 @@ class ResponseRequest(BaseModel):
                 raise ValueError("messages must not be empty")
             if self.messages[-1].role not in {"user", "tool"}:
                 raise ValueError("the last message must have role 'user' or 'tool'")
+            for previous, current in pairwise(self.messages):
+                if (previous.tool_calls and current.role == "system") or (
+                    previous.role == "system" and current.role == "tool"
+                ):
+                    raise ValueError("system messages cannot split a tool call from its results")
         elif self.input is None:
             raise ValueError("provide either 'input' or 'messages'")
         return self
@@ -308,6 +321,7 @@ class ResponseMetrics(BaseModel):
     engine_prompt_tokens: int | None = None
     engine_cached_prompt_tokens: int | None = None
     engine_output_tokens: int | None = None
+    engine_context_window: int | None = None
     engine_finish_reason: str | None = None
     engine_tokens_per_second: float | None = None
 
