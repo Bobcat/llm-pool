@@ -1218,6 +1218,34 @@ class VllmServeEngineTests(unittest.TestCase):
             with mock.patch.object(engine, "_post_json", return_value=upstream):
                 engine.complete(ResponseRequest(model="gemma4", input="Write a story"))
 
+    def test_health_ignores_invalid_effective_context_limits(self) -> None:
+        engine = self._engine()
+        runtime = engine._models["gemma4"]
+        runtime.health_url = "http://127.0.0.1:18090/v1/models"
+        runtime.api_key = None
+        for limit in (None, 0, True, "20480"):
+            with self.subTest(limit=limit):
+                response = FakeResponse({"data": [{"id": "gemma4", "max_model_len": limit}]})
+                with mock.patch.object(vllm_serve_module, "urlopen", return_value=response):
+                    engine._get_health(runtime)
+                self.assertIsNone(runtime.context_window)
+
+    def test_complete_distinguishes_unreported_cache_usage_from_zero(self) -> None:
+        engine = self._engine()
+        usage = {"prompt_tokens": 10, "completion_tokens": 1}
+        request = ResponseRequest(model="gemma4", input="Hello")
+        for reported in (None, 0):
+            with self.subTest(reported=reported):
+                upstream = {
+                    "choices": [{"message": {"content": "Hi"}}],
+                    "usage": usage if reported is None else {
+                        **usage, "prompt_tokens_details": {"cached_tokens": reported},
+                    },
+                }
+                with mock.patch.object(engine, "_post_json", return_value=upstream):
+                    result = engine.complete(request)
+                self.assertEqual(result.metrics.model_dump()["engine_cached_prompt_tokens"], reported)
+
     def test_starts_vllm_serve_and_posts_multimodal_chat_completion(self) -> None:
         settings = AppSettings(
             engine=EngineSettings(
@@ -1346,6 +1374,7 @@ class VllmServeEngineTests(unittest.TestCase):
         self.assertEqual(command[command.index("--served-model-name") + 1], "gemma-local")
         self.assertEqual(command[command.index("--dtype") + 1], "auto")
         self.assertEqual(command[command.index("--tensor-parallel-size") + 1], "1")
+        self.assertIn("--enable-prompt-tokens-details", command)
         self.assertEqual(command[command.index("--max-num-seqs") + 1], "7")
         self.assertEqual(command[command.index("--gpu-memory-utilization") + 1], "0.55")
         self.assertEqual(command[command.index("--kv-cache-memory-bytes") + 1], "2147483648")

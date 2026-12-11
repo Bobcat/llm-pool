@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from dataclasses import field
+from itertools import pairwise
 from typing import Annotated
 from typing import Any
 from typing import Literal
@@ -234,6 +235,11 @@ class ResponseRequest(BaseModel):
                 raise ValueError("messages must not be empty")
             if self.messages[-1].role not in {"user", "tool"}:
                 raise ValueError("the last message must have role 'user' or 'tool'")
+            for previous, current in pairwise(self.messages):
+                if (previous.tool_calls and current.role == "system") or (
+                    previous.role == "system" and current.role == "tool"
+                ):
+                    raise ValueError("system messages cannot split a tool call from its results")
         elif self.input is None:
             raise ValueError("provide either 'input' or 'messages'")
         return self

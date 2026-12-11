@@ -95,8 +95,13 @@ class ApiTests(unittest.TestCase):
         }
         models["stub"] = {"backend": "stub", "model_path": "/tmp/test-model"}
         settings = json.dumps({"engine": {"backend": "stub", "models": models}})
+        messages = [
+            {"role": "user", "content": "Hello"},
+            {"role": "assistant", "content": "Hi"},
+            {"role": "system", "content": "Current turn context"},
+            {"role": "user", "content": "Look this up"},
+        ]
         request = {
-            "input": "Look this up",
             "stream": True,
             "tools": [{
                 "type": "function",
@@ -112,14 +117,16 @@ class ApiTests(unittest.TestCase):
                 }
                 for model in ("parser-only", "auto-only", "auto-disabled", "stub"):
                     with self.subTest(model=model):
-                        response = client.post("/v1/responses", json={**request, "model": model})
+                        response = client.post("/v1/responses", json={
+                            **request, "model": model, "input": "Look this up",
+                        })
                         self.assertEqual(response.status_code, 400, response.text)
                         self.assertEqual(response.json()["detail"]["code"], "tools_unsupported")
                 self.assertEqual(dispatched, [])
 
                 for model in ("tools", "alias-enabled"):
                     with self.subTest(model=model):
-                        response = client.post("/v1/responses", json={**request, "model": model})
+                        response = client.post("/v1/responses", json={**request, "model": model, "messages": messages})
                         self.assertEqual(response.status_code, 200, response.text)
                         terminal = response.text.strip().split("\n\n")[-1].splitlines()
                         self.assertEqual(terminal[0], "event: response.completed")
@@ -132,6 +139,10 @@ class ApiTests(unittest.TestCase):
             "auto-disabled": False, "alias-enabled": True,
         })
         self.assertEqual(len(dispatched), 2)
+        self.assertEqual(
+            [message.model_dump(exclude_defaults=True) for message in dispatched[0].messages],
+            messages,
+        )
 
     def test_api_rejects_invalid_tool_messages_and_nonstreaming_tools(self) -> None:
         tool = {"function": {"name": "web_search", "description": "Search", "parameters": {}}}
@@ -162,6 +173,32 @@ class ApiTests(unittest.TestCase):
             for messages in ([user, system], [{**system, "content": [{"type": "text", "text": "Hi"}]}, user]):
                 response = client.post("/v1/responses", json={"model": "test-model", "messages": messages})
                 self.assertEqual(response.status_code, 422, response.text)
+
+    def test_ordered_system_message_cannot_split_tool_results(self) -> None:
+        user = {"role": "user", "content": "Look this up"}
+        system = {"role": "system", "content": "Current turn context"}
+        assistant = {
+            "role": "assistant", "content": "",
+            "tool_calls": [
+                {"id": call_id, "function": {"name": "lookup", "arguments": "{}"}}
+                for call_id in ("call_1", "call_2")
+            ],
+        }
+        first, second = (
+            {"role": "tool", "content": "Result", "tool_call_id": call_id}
+            for call_id in ("call_1", "call_2")
+        )
+        with self._create_client() as client:
+            for messages in (
+                [user, assistant, system, first, second],
+                [user, assistant, first, system, system, second],
+            ):
+                with self.subTest(messages=messages):
+                    response = client.post("/v1/responses", json={
+                        "model": "test-model", "messages": messages, "stream": True,
+                    })
+                    self.assertEqual(response.status_code, 422, response.text)
+                    self.assertIn("system messages cannot split a tool call from its results", response.text)
 
     def test_stream_batch_ms_requires_stream_and_stays_within_bounds(self) -> None:
         with self._create_client() as client:
@@ -358,7 +395,8 @@ class ApiTests(unittest.TestCase):
             def __init__(self) -> None:
                 self.events = [
                     EngineStreamEvent("reasoning_text.delta", "Check."),
-                    EngineStreamEvent("output_text.delta", "Hello"),
+                    EngineStreamEvent("output_text.delta", "Hel"),
+                    EngineStreamEvent("output_text.delta", "lo"),
                 ]
                 self.cancelled = False
 
@@ -389,7 +427,7 @@ class ApiTests(unittest.TestCase):
                 event
                 async for event in main._native_stream_response(
                     "resp_test",
-                    main.ResponseRequest(model="test-model", input="Hello", stream=True),
+                    main.ResponseRequest(model="test-model", input="Hello", stream=True, stream_batch_ms=0),
                     stream,
                 )
             ]
@@ -397,7 +435,9 @@ class ApiTests(unittest.TestCase):
         body = "".join(asyncio.run(collect()))
 
         self.assertIn("event: response.reasoning_text.delta", body)
-        self.assertIn("event: response.output_text.delta", body)
+        self.assertEqual(body.count("event: response.output_text.delta"), 2)
+        self.assertIn('"delta": "Hel"', body)
+        self.assertIn('"delta": "lo"', body)
         self.assertIn('"engine_output_tokens": 1', body)
         self.assertIn('"finish_reason": "stop"', body)
         self.assertIn("event: response.completed", body)
@@ -461,6 +501,43 @@ class ApiTests(unittest.TestCase):
                 stream.cancel.assert_not_called()
             finally:
                 await response.aclose()
+
+        asyncio.run(check())
+
+    def test_native_batch_deadline_does_not_move_as_deltas_arrive(self) -> None:
+        main = importlib.import_module("app.main")
+        from app.engine.scheduler import EngineStreamEvent
+
+        elapsed_ms = 0
+        fragments = iter("Abcdefgh")
+        stream = mock.Mock(done=False)
+        clock = mock.Mock()
+        clock.time.side_effect = lambda: elapsed_ms / 1000
+
+        def poll():
+            nonlocal elapsed_ms
+            elapsed_ms += 5
+            text = next(fragments, None)
+            if text is None:
+                stream.done = True
+                return None
+            return EngineStreamEvent("output_text.delta", text)
+
+        stream.poll.side_effect = poll
+
+        async def check() -> None:
+            with mock.patch.object(main.asyncio, "get_running_loop", return_value=clock):
+                response = main._native_stream_response(
+                    "id", main.ResponseRequest(model="stub", input="Hi", stream=True, stream_batch_ms=20), stream,
+                )
+                try:
+                    self.assertIn("response.created", await anext(response))
+                    self.assertIn('"delta": "A"', await anext(response))
+                    self.assertIn('"delta": "bcde"', await anext(response))
+                    self.assertEqual(elapsed_ms, 30)
+                    self.assertFalse(stream.done)
+                finally:
+                    await response.aclose()
 
         asyncio.run(check())
 

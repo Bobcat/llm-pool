@@ -467,6 +467,7 @@ class VllmServeEngine:
             settings.vllm_dtype,
             "--tensor-parallel-size",
             str(settings.vllm_tensor_parallel_size),
+            "--enable-prompt-tokens-details",
         ]
         if settings.vllm_gpu_memory_utilization is not None:
             command.extend(["--gpu-memory-utilization", str(settings.vllm_gpu_memory_utilization)])

@@ -224,8 +224,9 @@ fields in `metadata.upstream_response`; generated message text and token-level
 logs stay out because they can duplicate prompt or output content.
 
 For `vllm_serve`, `engine_context_window` is the loaded model's effective token
-limit. `engine_cached_prompt_tokens` counts prompt tokens reported as cached.
-Each value is `null` when vLLM does not report it.
+limit. The pool starts vLLM with `--enable-prompt-tokens-details` to report
+cached prompt tokens as `engine_cached_prompt_tokens`. Each value is `null`
+when vLLM does not report it.
 
 `stream: true` returns Server-Sent Events. It emits:
 
@@ -240,8 +241,10 @@ Each value is `null` when vLLM does not report it.
 
 `vllm_serve` provides live backend-native streaming. By default the pool forwards each delta
 as vLLM generates it. With `stream_batch_ms`, the first delta of each kind still goes out
-immediately. Later adjacent deltas of the same kind can share an event. The pool flushes
-before changing kind or sending the final events. Closing the client response closes the upstream vLLM stream,
+immediately. Later adjacent deltas of the same kind can share a buffer of up to
+256 characters. A single delta of 256 characters or more goes out immediately.
+The wait starts when the pool picks up a delta. The pool flushes before changing
+kind or sending the final events. Closing the client response closes the upstream vLLM stream,
 releases the runtime slot, and charges fairness only for the time used before cancellation.
 A request cancelled while it is still queued is removed without a fairness charge. Other
 backends still use the service-side path, which divides the completed response into SSE deltas.
@@ -414,6 +417,7 @@ Rules:
 
 - Ordinary turns use `user` and `assistant` roles. Tool-enabled streams also accept `tool` messages.
 - `instructions` carries the leading system prompt. On `vllm_serve`, a text-only `system` message in `messages` stays at its supplied position after that leading prompt. Other backends reject this role with `ordered_system_messages_unsupported`.
+- A `system` message cannot come between a tool call and its results or split its results.
 - The final message is either a `user` message or a tool result.
 - a message `content` may be a plain string or a text/image/audio content array.
 - `capabilities.multi_turn` tells clients whether the selected model accepts this path.
@@ -1221,6 +1225,7 @@ Additional fields may include:
 - `engine_prompt_tokens`
 - `engine_cached_prompt_tokens`
 - `engine_output_tokens`
+- `engine_context_window`
 - `engine_tokens_per_second`
 - `engine_outside_backend_wall_ms`
 
