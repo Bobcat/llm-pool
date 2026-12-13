@@ -907,6 +907,29 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(models["changed-model"]["definition"]["model_path"], "/tmp/after")
             self.assertEqual(models["new-model"]["runtime_state"], "unloaded")
 
+    def test_admin_settings_reload_updates_display_of_loaded_model(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "settings.json"
+            model = {"model_path": "/tmp/test-model", "enabled": True}
+            config = {"engine": {"backend": "stub", "models": {"test-model": model}}}
+            path.write_text(json.dumps(config), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"LLM_POOL_SETTINGS_PATH": str(path)}):
+                sys.modules.pop("app.main", None)
+                main = importlib.import_module("app.main")
+                client = TestClient(main.create_app(path))
+            initial, = client.get("/v1/admin/models").json()["models"]
+            self.assertEqual(initial["runtime_state"], "loaded")
+            self.assertIsNone(initial["display"])
+
+            model["display"] = {"display_name": "Test Model", "short_description": "Example description"}
+            path.write_text(json.dumps(config), encoding="utf-8")
+            response = client.post("/v1/admin/settings/reload")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["updated_models"], ["test-model"])
+            updated, = client.get("/v1/admin/models").json()["models"]
+            self.assertEqual(updated, {**initial, "display": model["display"]})
+            self.assertEqual(client.get("/v1/models").json(), {"models": ["test-model"]})
+
     def test_admin_settings_reload_rejects_loaded_model_definition_change(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             settings_path = Path(tmpdir) / "settings.json"

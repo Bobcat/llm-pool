@@ -200,6 +200,9 @@
         "enabled": false
       },
       "gemma-4-26b-a4b-it-nvidia-nvfp4-vllm-serve": {
+        "display": {
+          "display_name": "Gemma 4 26B A4B"
+        },
         "backend": "vllm_serve",
         "model_path": null,
         "prompt_format": "gemma4_template",
