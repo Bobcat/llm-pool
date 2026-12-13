@@ -59,6 +59,7 @@ class StubEngine:
             models.append(
                 {
                     "name": model_name,
+                    "display": model_settings.display,
                     "resolved_backend": settings.engine.backend,
                     "configured_enabled": model_settings.enabled,
                     "runtime_state": "loaded" if is_loaded else "unloaded",
@@ -150,6 +151,7 @@ class StubEngine:
         vram_estimate_mib = _estimate_model_artifact_size_mib(model_settings.model_path)
         return {
             "name": model_name,
+            "display": model_settings.display,
             "resolved_backend": settings.engine.backend,
             "configured_enabled": model_settings.enabled,
             "runtime_state": "loaded",
@@ -185,6 +187,7 @@ class StubEngine:
         vram_estimate_mib = _estimate_model_artifact_size_mib(model_settings.model_path)
         return {
             "name": model_name,
+            "display": model_settings.display,
             "resolved_backend": settings.engine.backend,
             "configured_enabled": model_settings.enabled,
             "runtime_state": "unloaded",

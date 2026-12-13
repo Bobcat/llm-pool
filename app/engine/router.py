@@ -615,7 +615,12 @@ class ModelRouterEngine:
         old_backend: str,
         new_backend: str,
     ) -> bool:
-        return replace(old_model, enabled=new_model.enabled) != new_model or old_backend != new_backend
+        old_with_new_metadata = replace(
+            old_model,
+            enabled=new_model.enabled,
+            display=new_model.display,
+        )
+        return old_with_new_metadata != new_model or old_backend != new_backend
 
     def unload_model(self, model_name: str) -> dict[str, object]:
         executor = None
@@ -673,6 +678,7 @@ class ModelRouterEngine:
         current_replica_count = self._current_replica_count_locked(model_name, model_settings)
         return {
             "name": model_name,
+            "display": model_settings.display,
             "resolved_backend": state.resolved_backend,
             "configured_enabled": state.configured_enabled,
             "runtime_state": state.lifecycle,

@@ -14,6 +14,7 @@ from pydantic import Field
 from pydantic import field_validator
 from pydantic import model_validator
 
+from app.config import ModelDisplay
 from app.limits import MAX_OUTPUT_TOKENS
 
 
@@ -419,6 +420,7 @@ class AdminFairnessSnapshot(BaseModel):
 
 class AdminModelEntry(BaseModel):
     name: str
+    display: ModelDisplay | None = None
     resolved_backend: str
     configured_enabled: bool
     runtime_state: Literal["unloaded", "loading", "loaded", "unloading", "failed"]

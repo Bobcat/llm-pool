@@ -29,6 +29,12 @@ _VLLM_SERVE_REASONING_EFFORTS = frozenset(
 
 
 @dataclass(frozen=True)
+class ModelDisplay:
+    display_name: str | None = None
+    short_description: str | None = None
+
+
+@dataclass(frozen=True)
 class ModelSettings:
     model_path: str | None
     backend: str | None = None
@@ -41,6 +47,7 @@ class ModelSettings:
     replica_max: int = 1
     target_inflight: int = 1
     modalities: tuple[str, ...] = ("text",)
+    display: ModelDisplay | None = None
     exllama_cache_size: int = 8192
     exllama_cache_quant: str | None = None
     exllama_gpu_split: str | None = None
@@ -337,9 +344,23 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
                     "remote_file_mode must be one of "
                     f"{', '.join(repr(value) for value in _REMOTE_FILE_MODES)}"
                 )
+        display = model_payload.get("display")
+        if display is not None:
+            if not isinstance(display, dict):
+                raise ValueError(f"display for model {model_name!r} must be an object")
+            for key, value in display.items():
+                if key not in ("display_name", "short_description"):
+                    raise ValueError(f"Unknown display field {key!r} for model {model_name!r}")
+                if value is not None and not isinstance(value, str):
+                    raise ValueError(f"display.{key} for model {model_name!r} must be a string")
+            display = ModelDisplay(
+                display_name=_coerce_optional_str(display.get("display_name")),
+                short_description=_coerce_optional_str(display.get("short_description")),
+            )
         models[str(model_name)] = ModelSettings(
             model_path=model_path,
             backend=backend,
+            display=display,
             device=str(model_payload.get("device", "cuda")),
             compute_type=str(model_payload.get("compute_type", "int8")),
             prompt_format=str(model_payload.get("prompt_format", "generic")),

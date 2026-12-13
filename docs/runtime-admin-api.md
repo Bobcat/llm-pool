@@ -70,6 +70,11 @@ The process reads this definition at startup and when the settings reload endpoi
 
 The admin API does not write this definition. The reload endpoint only rereads the files.
 
+A model can have a `display` object in `settings.json` or `local.json`.
+Its optional text fields are `display_name` and `short_description`.
+`GET /v1/admin/models` returns the object alongside the model ID in `name`.
+Changes to `display` apply on settings reload while the model stays loaded.
+
 ### Runtime State
 
 Each configured model also has a live runtime state inside the process.
