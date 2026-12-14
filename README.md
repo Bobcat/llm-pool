@@ -299,6 +299,7 @@ Supported `decoding` fields:
 | `top_p` | `float` | Sampling control where supported. |
 | `temperature` | `float` | Sampling control where supported. |
 | `presence_penalty` | `float` | From -2 to 2, inclusive. Forwarded only by `vllm_serve`. Other backends return `400 presence_penalty_unsupported`. No `engine.decoding` default. |
+| `skip_special_tokens` | `bool` | Forwarded only by `vllm_serve`; `false` keeps special tokens in the output text. Other backends return `400 skip_special_tokens_unsupported`. No `engine.decoding` default; omitted, vLLM drops them. |
 | `repetition_penalty` | `float` | Repetition penalty where supported. |
 | `max_tokens` | `int` | Maximum generated output tokens. |
 | `stop` | `list[string]` | Extra stop strings merged with model-format stop strings where applicable. |

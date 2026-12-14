@@ -145,6 +145,7 @@ Request error codes include:
 - `modality_unsupported`
 - `thinking_unsupported`
 - `presence_penalty_unsupported`
+- `skip_special_tokens_unsupported`
 - `response_format_unsupported`
 - `fairness_key_queue_full`
 - `executor_queue_full`
@@ -158,6 +159,12 @@ accepted only when the selected model advertises those values in
 An explicit `decoding.presence_penalty` from -2 to 2 is forwarded for
 `vllm_serve` requests. Other backends return `400 presence_penalty_unsupported`.
 Omit the field to leave sampling unchanged.
+
+An explicit `decoding.skip_special_tokens` is forwarded for `vllm_serve`
+requests; `false` keeps special tokens in the output text, as a model that
+writes its structure in them needs (MinerU's table tokens). Other backends
+return `400 skip_special_tokens_unsupported`. Omit the field to keep vLLM's
+default, which drops them.
 
 For Qwen 4 builds that implement the vLLM reasoning controls, configure
 `reasoning_efforts` with the verified subset of `none`, `low`, `high`, and

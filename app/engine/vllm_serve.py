@@ -603,6 +603,8 @@ class VllmServeEngine:
             payload["stop"] = decoding.stop
         if request.decoding.presence_penalty is not None:
             payload["presence_penalty"] = request.decoding.presence_penalty
+        if request.decoding.skip_special_tokens is not None:
+            payload["skip_special_tokens"] = request.decoding.skip_special_tokens
         if request.tools:
             payload["tools"] = [tool.model_dump() for tool in request.tools]
             payload["tool_choice"] = "auto"

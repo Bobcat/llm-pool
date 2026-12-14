@@ -252,6 +252,12 @@ class ModelRouterEngine:
                 status_code=400,
                 message=f"model {request.model!r} does not support presence_penalty",
             )
+        if request.decoding.skip_special_tokens is not None and state.resolved_backend != "vllm_serve":
+            raise RequestAdmissionError(
+                code="skip_special_tokens_unsupported",
+                status_code=400,
+                message=f"model {request.model!r} does not support skip_special_tokens",
+            )
         # Against the settings the running server was launched with, which a load override
         # such as vllm_max_pixels may have changed; a loaded model always records them.
         self._validate_mm_processor_kwargs(

@@ -223,6 +223,7 @@ class ModelRouterEngineTests(unittest.TestCase):
                     "json_schema": {"name": "result", "schema": {"type": "object"}},
                 }}, "response_format_unsupported"),
                 ({"decoding": {"presence_penalty": 1.5}}, "presence_penalty_unsupported"),
+                ({"decoding": {"skip_special_tokens": False}}, "skip_special_tokens_unsupported"),
             ):
                 with self.subTest(code=code):
                     with self.assertRaises(engine_module.RequestAdmissionError) as exc_info:
