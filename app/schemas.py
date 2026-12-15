@@ -117,14 +117,15 @@ class ToolCall(BaseModel):
 class Message(BaseModel):
     """A single message in a multi-turn conversation.
 
-    ``ResponseRequest.instructions`` is the leading system prompt. vLLM Serve
-    also accepts ordered system messages, for example turn-specific context.
+    ``ResponseRequest.instructions`` is the leading system prompt. Models that
+    support ordered system messages also accept turn-specific context here.
     """
 
     role: Literal["system", "user", "assistant", "tool"]
     content: str | list[ContentItem]
     tool_calls: list[ToolCall] = Field(default_factory=list)
     tool_call_id: str | None = Field(default=None, min_length=1)
+    reasoning_content: str | None = None
 
     @model_validator(mode="after")
     def _validate_tool_message(self) -> "Message":
@@ -137,6 +138,8 @@ class Message(BaseModel):
             raise ValueError("tool_call_id is only allowed on tool messages")
         if self.tool_calls and self.role != "assistant":
             raise ValueError("tool_calls are only allowed on assistant messages")
+        if self.reasoning_content is not None and self.role != "assistant":
+            raise ValueError("reasoning_content is only allowed on assistant messages")
         return self
 
 
@@ -396,6 +399,7 @@ class ModelCapabilities(BaseModel):
     )
     file_inputs: bool = False
     multi_turn: bool = False
+    ordered_system_messages: bool = False
     tool_calling: bool = False
     thinking_modes: list[ThinkingMode] = Field(default_factory=lambda: ["default"])
     reasoning_efforts: list[str] = Field(default_factory=list)

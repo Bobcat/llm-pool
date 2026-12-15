@@ -14,6 +14,8 @@ from urllib.parse import quote
 from urllib.request import Request
 from urllib.request import urlopen
 
+from pydantic import TypeAdapter, ValidationError
+
 from app.config import AppSettings
 from app.config import ModelSettings
 from app.schemas import DecodingParams
@@ -21,6 +23,7 @@ from app.schemas import EngineResult
 from app.schemas import FileContent
 from app.schemas import ResponseMetrics
 from app.schemas import ResponseRequest
+from app.schemas import ToolCall
 
 from .common import BackendExecutionError
 from .common import LOGGER
@@ -36,6 +39,7 @@ _REMOTE_API_KIND = "chat_completions"
 _REMOTE_HEALTH_CHECK = "config_only"
 _REMOTE_THINKING_VALUES = {"enabled", "disabled"}
 _REMOTE_FILE_MODES = {"chat_completions_inline", "files_extract"}
+_TOOL_CALLS = TypeAdapter(tuple[ToolCall, ...])
 
 
 @dataclass(frozen=True)
@@ -92,12 +96,22 @@ class OpenAIRemoteEngine:
         response_payload = self._post_json(runtime, payload)
         wall_s = max(0.0, time.perf_counter() - started)
 
-        text = self._extract_text(response_payload)
-        message = response_payload["choices"][0]["message"]
+        message = self._extract_message(response_payload)
+        try:
+            calls = _TOOL_CALLS.validate_python(message.get("tool_calls") or []) if request.uses_tools else ()
+        except ValidationError as exc:
+            raise BackendExecutionError(
+                code="upstream_response_parse_failure", status_code=502,
+                message="upstream chat completion contained invalid tool calls",
+            ) from exc
+        content = message.get("content")
+        if not isinstance(content, str) and not (calls and content is None):
+            raise BackendExecutionError(
+                code="upstream_response_parse_failure", status_code=502,
+                message="upstream chat completion message content was not text",
+            )
         reasoning_content = message.get("reasoning_content")
-        reasoning_text = (
-            reasoning_content if isinstance(reasoning_content, str) and reasoning_content else None
-        )
+        reasoning_text = reasoning_content if isinstance(reasoning_content, str) else None
         prompt_tokens, output_tokens, cached_prompt_tokens = self._extract_usage(
             response_payload
         )
@@ -105,7 +119,8 @@ class OpenAIRemoteEngine:
         if output_tokens is not None and wall_s > 0.0:
             tokens_per_second = output_tokens / wall_s
         return EngineResult(
-            text=text,
+            text=(content or "").strip(),
+            tool_calls=calls,
             reasoning_text=reasoning_text,
             metadata={"upstream_response": _chat_completion_metadata(response_payload)},
             metrics=ResponseMetrics(
@@ -171,22 +186,30 @@ class OpenAIRemoteEngine:
     ) -> dict[str, object]:
         system_prompt = request.instructions or _DEFAULT_SYSTEM_PROMPT
         include_files = runtime.config.remote_file_mode != "files_extract"
+        remote_thinking = _resolve_request_remote_thinking(request, runtime.config.remote_thinking)
         messages: list[dict[str, object]] = [
             {"role": "system", "content": system_prompt},
         ]
         for file_content in extracted_file_contents or []:
             messages.append({"role": "system", "content": file_content})
         if request.messages is not None:
-            messages.extend(
-                {
+            for message in request.messages:
+                item: dict[str, object] = {
                     "role": message.role,
                     "content": self._message_content(
                         message.content,
                         include_files=include_files,
                     ),
                 }
-                for message in request.messages
-            )
+                if message.tool_calls:
+                    item["tool_calls"] = [call.model_dump() for call in message.tool_calls]
+                if message.tool_call_id is not None:
+                    item["tool_call_id"] = message.tool_call_id
+                if runtime.config.remote_tool_calling and (
+                    message.reasoning_content is not None or (message.tool_calls and remote_thinking == "enabled")
+                ):
+                    item["reasoning_content"] = message.reasoning_content or ""
+                messages.append(item)
         else:
             messages.append(
                 {
@@ -202,10 +225,6 @@ class OpenAIRemoteEngine:
             "messages": messages,
             "max_tokens": decoding.max_tokens,
         }
-        remote_thinking = _resolve_request_remote_thinking(
-            request,
-            runtime.config.remote_thinking,
-        )
         if self._include_temperature(
             remote_model=runtime.remote_model,
             remote_thinking=remote_thinking,
@@ -216,6 +235,8 @@ class OpenAIRemoteEngine:
             payload["top_p"] = decoding.top_p
         if decoding.stop:
             payload["stop"] = decoding.stop
+        if request.tools:
+            payload["tools"] = [tool.model_dump() for tool in request.tools]
         if remote_thinking is not None:
             payload["thinking"] = {"type": remote_thinking}
         if request.reasoning_effort is not None:
@@ -649,7 +670,7 @@ class OpenAIRemoteEngine:
                 return message
         return None
 
-    def _extract_text(self, payload: dict[str, object]) -> str:
+    def _extract_message(self, payload: dict[str, object]) -> dict[str, object]:
         choices = payload.get("choices")
         if not isinstance(choices, list) or not choices:
             raise BackendExecutionError(
@@ -671,14 +692,7 @@ class OpenAIRemoteEngine:
                 status_code=502,
                 message="upstream chat completion choice did not contain a message",
             )
-        content = message.get("content")
-        if isinstance(content, str):
-            return content.strip()
-        raise BackendExecutionError(
-            code="upstream_response_parse_failure",
-            status_code=502,
-            message="upstream chat completion message content was not text",
-        )
+        return message
 
     def _extract_usage(
         self,

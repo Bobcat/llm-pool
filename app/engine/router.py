@@ -23,6 +23,7 @@ from .common import _model_definition_payload
 from .common import _model_response_formats
 from .common import _model_supports_file_inputs
 from .common import _model_supports_multi_turn
+from .common import _model_supports_ordered_system_messages
 from .common import _model_supports_tool_calling
 from .common import _model_thinking_modes
 from .common import _normalize_gguf_cache_type_name
@@ -176,6 +177,7 @@ class ModelRouterEngine:
                 metrics=ResponseMetrics(**metrics_payload),
                 reasoning_text=result.reasoning_text,
                 metadata=result.metadata,
+                tool_calls=result.tool_calls,
             )
         finally:
             self._release_inflight_request(request.model)
@@ -217,7 +219,7 @@ class ModelRouterEngine:
                 status_code=403,
                 message="remote execution is not allowed for this request",
             )
-        if state.resolved_backend != "vllm_serve" and any(
+        if not _model_supports_ordered_system_messages(state.resolved_backend, model_settings) and any(
             message.role == "system" for message in request.messages or ()
         ):
             raise RequestAdmissionError(
@@ -742,6 +744,9 @@ class ModelRouterEngine:
                     else None
                 ),
                 "response_formats": _model_response_formats(state.resolved_backend),
+                "ordered_system_messages": _model_supports_ordered_system_messages(
+                    state.resolved_backend, model_settings
+                ),
                 "tool_calling": _model_supports_tool_calling(
                     state.resolved_backend, state.effective_settings or model_settings
                 ),

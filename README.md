@@ -417,7 +417,7 @@ Instead of single-turn `input`, a request can provide `messages`:
 Rules:
 
 - Ordinary turns use `user` and `assistant` roles. Tool-enabled streams also accept `tool` messages.
-- `instructions` carries the leading system prompt. On `vllm_serve`, a text-only `system` message in `messages` stays at its supplied position after that leading prompt. Other backends reject this role with `ordered_system_messages_unsupported`.
+- `instructions` carries the leading system prompt. When the model advertises `capabilities.ordered_system_messages`, text-only `system` messages in `messages` stay in their supplied positions. Profiles can disable this with `ordered_system_messages: false` on `vllm_serve` or enable it with `ordered_system_messages: true` on `openai_remote` when the provider supports it.
 - A `system` message cannot come between a tool call and its results or split its results.
 - The final message is either a `user` message or a tool result.
 - a message `content` may be a plain string or a text/image/audio content array.
@@ -439,18 +439,19 @@ Current support:
 
 Use `tools` with `stream: true`. Each definition has `type: "function"` and a
 `function` object with `name`, `description`, and `parameters` as JSON Schema.
-Models must use `vllm_serve` with both `--enable-auto-tool-choice` and
-`--tool-call-parser`. The admin models endpoint reports `capabilities.tool_calling`
-from the effective launch settings for loaded models and the catalog for unloaded
-models. A request to a model without tool support returns HTTP 400 with
-`tools_unsupported` before it enters the queue.
+On `vllm_serve`, enable `--enable-auto-tool-choice` and `--tool-call-parser`.
+On `openai_remote`, set `remote_tool_calling: true` for a provider that supports
+function tools. The admin models endpoint reports `capabilities.tool_calling`.
+A request to a model without tool support returns HTTP 400 with `tools_unsupported`.
 
-vLLM chooses whether to call a tool. The terminal SSE event `response.completed`
+The model chooses whether to call a tool. The terminal SSE event `response.completed`
 includes `tool_calls` when the model made any calls. Repeat all calls in one
 `assistant` message with the `tool_calls` array and string `content`. Add one
 `tool` message per call, with the matching `tool_call_id` and the result as
 string `content`. Send this history in a new streaming request. Include `tools`
-again if the model may make another call.
+again if the model may make another call. For a provider that requires reasoning
+replay, copy `response.completed.reasoning_text` into the corresponding
+assistant message's `reasoning_content` field, including an empty string.
 
 ## Configuration
 
