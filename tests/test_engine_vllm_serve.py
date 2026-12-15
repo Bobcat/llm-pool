@@ -1080,6 +1080,30 @@ class VllmServeEngineTests(unittest.TestCase):
                     self.assertEqual(payload["reasoning_effort"], effort)
                     self.assertEqual(payload["presence_penalty"], penalty)
 
+    def test_skip_special_tokens_is_forwarded_only_when_given(self) -> None:
+        engine = vllm_serve_module.VllmServeEngine.__new__(
+            vllm_serve_module.VllmServeEngine
+        )
+        engine.decoding_defaults = DecodingDefaults()
+        runtime = mock.Mock(
+            remote_model="mineru",
+            config=ModelSettings(model_path=None, backend="vllm_serve", prompt_format="generic"),
+        )
+        for skip in (None, False, True):
+            with self.subTest(skip=skip):
+                request = ResponseRequest(
+                    model="mineru", input="Hello",
+                    decoding=DecodingParams(skip_special_tokens=skip),
+                )
+                payload = engine._chat_completions_payload(
+                    runtime=runtime, request=request,
+                    decoding=engine._resolve_decoding(request.decoding),
+                )
+                if skip is None:
+                    self.assertNotIn("skip_special_tokens", payload)
+                else:
+                    self.assertIs(payload["skip_special_tokens"], skip)
+
     def test_gemma4_default_thinking_uses_model_configuration(self) -> None:
         engine = vllm_serve_module.VllmServeEngine.__new__(
             vllm_serve_module.VllmServeEngine
