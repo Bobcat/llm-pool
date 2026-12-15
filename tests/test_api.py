@@ -180,6 +180,12 @@ class ApiTests(unittest.TestCase):
         call = {"type": "function", "id": "call_1", "function": {"name": "fixture", "arguments": "{}"}}
         request = {"model": "chat", "stream": True, "tools": [tool], "allow_remote": True}
         user = {"role": "user", "content": "What is the test value?"}
+        earlier_turn = [
+            {"role": "user", "content": "Hello."},
+            {"role": "assistant", "content": "Hello."},
+            {"role": "user", "content": "Ready?"},
+            {"role": "assistant", "content": "Yes.", "reasoning_content": "Acknowledge the user."},
+        ]
         with (
             mock.patch.dict(os.environ, {"TOOL_TEST_KEY": "fake"}),
             mock.patch.object(OpenAIRemoteEngine, "_post_json", side_effect=[
@@ -192,19 +198,24 @@ class ApiTests(unittest.TestCase):
         ):
             catalog, = client.get("/v1/admin/models").json()["models"]
             self.assertTrue(catalog["capabilities"]["tool_calling"])
-            first = client.post("/v1/responses", json={**request, "messages": [user]})
+            first = client.post("/v1/responses", json={**request, "messages": [*earlier_turn, user]})
             self.assertEqual(first.status_code, 200, first.text)
             terminal = json.loads(first.text.splitlines()[-2].removeprefix("data: "))
             self.assertEqual(terminal["tool_calls"], [call])
             self.assertEqual(upstream.call_args.args[1]["tools"], [tool])
+            self.assertEqual(upstream.call_args.args[1]["messages"][1:], [
+                earlier_turn[0], {**earlier_turn[1], "reasoning_content": ""},
+                *earlier_turn[2:], user,
+            ])
 
             assistant = {"role": "assistant", "content": "", "tool_calls": terminal["tool_calls"],
                          "reasoning_content": terminal["reasoning_text"]}
             result = {"role": "tool", "tool_call_id": "call_1", "content": "Tulip"}
-            final = client.post("/v1/responses", json={**request, "tools": [], "messages": [user, assistant, result]})
+            final_history = [*earlier_turn, user, assistant, result]
+            final = client.post("/v1/responses", json={**request, "tools": [], "messages": final_history})
             self.assertEqual(final.status_code, 200, final.text)
             self.assertIn('"output_text": "Tulip"', final.text)
-            self.assertEqual(upstream.call_args.args[1]["messages"][-2:], [assistant, result])
+            self.assertEqual(upstream.call_args.args[1]["messages"][1:], final_history)
 
     def test_ordered_system_message_validation_and_admission(self) -> None:
         user = {"role": "user", "content": "Hello"}

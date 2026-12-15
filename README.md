@@ -449,9 +449,13 @@ includes `tool_calls` when the model made any calls. Repeat all calls in one
 `assistant` message with the `tool_calls` array and string `content`. Add one
 `tool` message per call, with the matching `tool_call_id` and the result as
 string `content`. Send this history in a new streaming request. Include `tools`
-again if the model may make another call. For a provider that requires reasoning
-replay, copy `response.completed.reasoning_text` into the corresponding
-assistant message's `reasoning_content` field, including an empty string.
+again if the model may make another call.
+
+DeepSeek expects reasoning from every previous assistant reply when thinking is
+on and the request includes tools. Copy each reply's
+`response.completed.reasoning_text` to its `reasoning_content` field, including
+an empty string. Set `remote_thinking` explicitly on profiles that require
+reasoning replay so the pool knows when thinking is enabled.
 
 ## Configuration
 

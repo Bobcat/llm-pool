@@ -205,10 +205,10 @@ class OpenAIRemoteEngine:
                     item["tool_calls"] = [call.model_dump() for call in message.tool_calls]
                 if message.tool_call_id is not None:
                     item["tool_call_id"] = message.tool_call_id
-                if runtime.config.remote_tool_calling and (
-                    message.reasoning_content is not None or (message.tool_calls and remote_thinking == "enabled")
-                ):
-                    item["reasoning_content"] = message.reasoning_content or ""
+                if runtime.config.remote_tool_calling and message.role == "assistant":
+                    needs_reasoning = remote_thinking == "enabled" and (request.tools or message.tool_calls)
+                    if message.reasoning_content is not None or needs_reasoning:
+                        item["reasoning_content"] = message.reasoning_content or ""
                 messages.append(item)
         else:
             messages.append(
