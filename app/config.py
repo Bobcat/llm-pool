@@ -48,6 +48,7 @@ class ModelSettings:
     target_inflight: int = 1
     modalities: tuple[str, ...] = ("text",)
     display: ModelDisplay | None = None
+    ordered_system_messages: bool | None = None
     exllama_cache_size: int = 8192
     exllama_cache_quant: str | None = None
     exllama_gpu_split: str | None = None
@@ -73,6 +74,7 @@ class ModelSettings:
     reasoning_efforts: tuple[str, ...] = ()
     thinking_token_budget_max: int | None = None
     remote_prompt_cache_key_enabled: bool = False
+    remote_tool_calling: bool = False
     remote_file_mode: str | None = None
     remote_file_purpose: str | None = None
     llama_server_binary: str = "llama-server"
@@ -370,6 +372,9 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
                 else None
             ),
             enabled=bool(model_payload.get("enabled", True)),
+            ordered_system_messages=_coerce_optional_bool(
+                model_payload.get("ordered_system_messages"), f"engine.models.{model_name}.ordered_system_messages",
+            ),
             replicas=max(1, int(model_payload.get("replicas", 1))),
             replica_max=max(1, int(model_payload.get("replica_max", 1))),
             target_inflight=max(1, int(model_payload.get("target_inflight", 1))),
@@ -401,6 +406,9 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             remote_prompt_cache_key_enabled=bool(
                 model_payload.get("remote_prompt_cache_key_enabled", False)
             ),
+            remote_tool_calling=_coerce_optional_bool(
+                model_payload.get("remote_tool_calling"), f"engine.models.{model_name}.remote_tool_calling",
+            ) is True,
             remote_file_mode=remote_file_mode,
             remote_file_purpose=_coerce_optional_str(
                 model_payload.get("remote_file_purpose")

@@ -274,7 +274,16 @@ class ModelRouterEngineTests(unittest.TestCase):
                         remote_base_url="https://api.example.com/v1",
                         remote_api_key_env="EXAMPLE_API_KEY",
                         remote_model="provider-model",
+                        ordered_system_messages=True,
                         target_inflight=3,
+                    ),
+                    "remote-default": ModelSettings(
+                        model_path=None,
+                        backend="openai_remote",
+                        remote_api_kind="chat_completions",
+                        remote_base_url="https://api.example.com/v1",
+                        remote_api_key_env="EXAMPLE_API_KEY",
+                        remote_model="provider-default",
                     ),
                 },
             ),
@@ -290,22 +299,34 @@ class ModelRouterEngineTests(unittest.TestCase):
 
         with mock.patch.object(engine_module, "OpenAIRemoteEngine", FakeOpenAIRemoteEngine):
             engine = ModelRouterEngine(settings)
+            self.addCleanup(engine.close)
+            messages = [
+                {"role": "user", "content": "Hello."},
+                {"role": "assistant", "content": "Hello."},
+                {"role": "system", "content": "Current turn context."},
+                {"role": "user", "content": "What time is it?"},
+            ]
 
             with self.assertRaises(engine_module.RequestAdmissionError) as exc_info:
-                engine.complete(ResponseRequest(model="remote-model", input="hello"))
+                engine.complete(ResponseRequest(model="remote-model", messages=messages))
+            with self.assertRaises(engine_module.RequestAdmissionError) as ordered_error:
+                engine.complete(ResponseRequest(model="remote-default", messages=messages, allow_remote=True))
 
             remote_result = engine.complete(
                 ResponseRequest(
                     model="remote-model",
-                    input="hello",
+                    messages=messages,
                     allow_remote=True,
                 )
             )
 
         self.assertEqual(exc_info.exception.code, "remote_execution_disallowed")
+        self.assertEqual(ordered_error.exception.code, "ordered_system_messages_unsupported")
         self.assertEqual(remote_result.text, "remote:remote-model#1")
-        model = engine.admin_models_payload()["models"][0]
-        self.assertEqual(model["effective_target_inflight"], 3)
+        models = {model["name"]: model for model in engine.admin_models_payload()["models"]}
+        self.assertEqual(models["remote-model"]["effective_target_inflight"], 3)
+        self.assertTrue(models["remote-model"]["capabilities"]["ordered_system_messages"])
+        self.assertFalse(models["remote-default"]["capabilities"]["ordered_system_messages"])
 
     def test_dispatches_anthropic_remote_backend_with_remote_admission(self) -> None:
         settings = AppSettings(

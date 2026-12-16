@@ -592,6 +592,12 @@
       },
       "deepseek-flash": {
         "backend": "openai_remote",
+        "ordered_system_messages": true,
+        "remote_tool_calling": true,
+        "display": {
+          "display_name": "DeepSeek Flash · API",
+          "short_description": "Sends chat text and tool results to the DeepSeek API"
+        },
         "remote_api_kind": "chat_completions",
         "remote_base_url": "https://api.deepseek.com",
         "remote_api_key_env": "DEEPSEEK_API_KEY",

@@ -30,6 +30,7 @@ from app.schemas import OutputText
 from app.schemas import ResponseEnvelope
 from app.schemas import ResponseMetrics
 from app.schemas import ResponseRequest
+from app.schemas import ToolCall
 
 
 LOGGER = logging.getLogger("uvicorn.error.llm_pool.metrics")
@@ -58,6 +59,7 @@ def _stream_response(
     reasoning_text: str | None,
     metrics: ResponseMetrics,
     metadata: dict[str, object] | None = None,
+    tool_calls: tuple[ToolCall, ...] = (),
 ) -> Iterator[str]:
     yield _sse_event(
         "response.created",
@@ -86,6 +88,7 @@ def _stream_response(
             "reasoning_text": reasoning_text,
             "finish_reason": metrics.engine_finish_reason,
             "metadata": metadata or {},
+            **({"tool_calls": [call.model_dump() for call in tool_calls]} if tool_calls else {}),
         },
     )
 
@@ -421,7 +424,8 @@ def create_app(settings_path: str | Path | None = None) -> FastAPI:
         _log_inference(response_id, request, metrics)
         if request.stream:
             return StreamingResponse(
-                _stream_response(response_id, request, result.text, result.reasoning_text, metrics, result.metadata),
+                _stream_response(response_id, request, result.text, result.reasoning_text, metrics,
+                                 result.metadata, result.tool_calls),
                 media_type="text/event-stream",
             )
 

@@ -351,8 +351,18 @@ def _model_thinking_modes(
     return list(_DEFAULT_THINKING_MODES)
 
 
+def _model_supports_ordered_system_messages(backend: str, settings: ModelSettings) -> bool:
+    if backend == "vllm_serve":
+        return settings.ordered_system_messages is not False
+    return backend == "openai_remote" and settings.ordered_system_messages is True
+
+
 def _model_supports_tool_calling(backend: str, settings: ModelSettings | None) -> bool:
-    if backend != "vllm_serve" or settings is None:
+    if settings is None:
+        return False
+    if backend == "openai_remote":
+        return settings.remote_tool_calling
+    if backend != "vllm_serve":
         return False
     args = settings.vllm_serve_extra_args
     auto_tool_choice = False

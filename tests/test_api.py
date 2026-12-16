@@ -94,6 +94,7 @@ class ApiTests(unittest.TestCase):
             }.items()
         }
         models["stub"] = {"backend": "stub", "model_path": "/tmp/test-model"}
+        models["parser-only"]["ordered_system_messages"] = False
         settings = json.dumps({"engine": {"backend": "stub", "models": models}})
         messages = [
             {"role": "user", "content": "Hello"},
@@ -111,10 +112,17 @@ class ApiTests(unittest.TestCase):
 
         with mock.patch.object(engine_module, "VllmServeEngine", FakeVllmServeEngine):
             with self._create_client(settings) as client:
+                catalog = client.get("/v1/admin/models").json()["models"]
                 capabilities = {
                     model["name"]: model["capabilities"]["tool_calling"]
-                    for model in client.get("/v1/admin/models").json()["models"]
+                    for model in catalog
                 }
+                ordered = {model["name"]: model["capabilities"]["ordered_system_messages"] for model in catalog}
+                self.assertTrue(ordered["tools"])
+                self.assertFalse(ordered["parser-only"])
+                response = client.post("/v1/responses", json={"model": "parser-only", "messages": messages})
+                self.assertEqual(response.status_code, 400, response.text)
+                self.assertEqual(response.json()["detail"]["code"], "ordered_system_messages_unsupported")
                 for model in ("parser-only", "auto-only", "auto-disabled", "stub"):
                     with self.subTest(model=model):
                         response = client.post("/v1/responses", json={
@@ -158,6 +166,56 @@ class ApiTests(unittest.TestCase):
                 with self.subTest(fields=fields):
                     response = client.post("/v1/responses", json={"model": "test-model", "stream": True, **fields})
                     self.assertEqual(response.status_code, 422, response.text)
+
+    def test_remote_tool_calls_and_results_round_trip_through_sse(self) -> None:
+        from app.engine.openai_remote import OpenAIRemoteEngine
+
+        profile = {
+            "backend": "openai_remote", "remote_api_kind": "chat_completions", "remote_tool_calling": True,
+            "remote_base_url": "https://example.test", "remote_api_key_env": "TOOL_TEST_KEY",
+            "remote_model": "test-model", "remote_thinking": "enabled",
+        }
+        settings = json.dumps({"engine": {"models": {"chat": profile}}})
+        tool = {"type": "function", "function": {"name": "fixture", "description": "Read a test value", "parameters": {}}}
+        call = {"type": "function", "id": "call_1", "function": {"name": "fixture", "arguments": "{}"}}
+        request = {"model": "chat", "stream": True, "tools": [tool], "allow_remote": True}
+        user = {"role": "user", "content": "What is the test value?"}
+        earlier_turn = [
+            {"role": "user", "content": "Hello."},
+            {"role": "assistant", "content": "Hello."},
+            {"role": "user", "content": "Ready?"},
+            {"role": "assistant", "content": "Yes.", "reasoning_content": "Acknowledge the user."},
+        ]
+        with (
+            mock.patch.dict(os.environ, {"TOOL_TEST_KEY": "fake"}),
+            mock.patch.object(OpenAIRemoteEngine, "_post_json", side_effect=[
+                {"choices": [{"finish_reason": "tool_calls", "message": {
+                    "content": None, "tool_calls": [call], "reasoning_content": "Read the test value.",
+                }}]},
+                {"choices": [{"finish_reason": "stop", "message": {"content": "Tulip"}}]},
+            ]) as upstream,
+            self._create_client(settings) as client,
+        ):
+            catalog, = client.get("/v1/admin/models").json()["models"]
+            self.assertTrue(catalog["capabilities"]["tool_calling"])
+            first = client.post("/v1/responses", json={**request, "messages": [*earlier_turn, user]})
+            self.assertEqual(first.status_code, 200, first.text)
+            terminal = json.loads(first.text.splitlines()[-2].removeprefix("data: "))
+            self.assertEqual(terminal["tool_calls"], [call])
+            self.assertEqual(upstream.call_args.args[1]["tools"], [tool])
+            self.assertEqual(upstream.call_args.args[1]["messages"][1:], [
+                earlier_turn[0], {**earlier_turn[1], "reasoning_content": ""},
+                *earlier_turn[2:], user,
+            ])
+
+            assistant = {"role": "assistant", "content": "", "tool_calls": terminal["tool_calls"],
+                         "reasoning_content": terminal["reasoning_text"]}
+            result = {"role": "tool", "tool_call_id": "call_1", "content": "Tulip"}
+            final_history = [*earlier_turn, user, assistant, result]
+            final = client.post("/v1/responses", json={**request, "tools": [], "messages": final_history})
+            self.assertEqual(final.status_code, 200, final.text)
+            self.assertIn('"output_text": "Tulip"', final.text)
+            self.assertEqual(upstream.call_args.args[1]["messages"][1:], final_history)
 
     def test_ordered_system_message_validation_and_admission(self) -> None:
         user = {"role": "user", "content": "Hello"}
