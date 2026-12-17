@@ -933,15 +933,19 @@ class BackendExecutionError(RuntimeError):
 
 
 def _check_remote_context_limit(
-    payload: dict[str, object],
+    payload: dict[str, Any],
     *,
     limit_tokens: int | None,
     max_output_tokens: int,
 ) -> None:
     if limit_tokens is None:
         return
+    estimated_payload = {
+        **payload,
+        "messages": [_message_without_inline_file_data(message) for message in payload["messages"]],
+    }
     # Estimate one token per three UTF-8 bytes of compact request JSON.
-    size = len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    size = len(json.dumps(estimated_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
     estimated_input_tokens = (size + 2) // 3
     if estimated_input_tokens + max_output_tokens > limit_tokens:
         raise RequestAdmissionError(
@@ -953,6 +957,20 @@ def _check_remote_context_limit(
                 f"({limit_tokens} tokens)."
             ),
         )
+
+
+def _message_without_inline_file_data(message: dict[str, Any]) -> dict[str, Any]:
+    content = message.get("content")
+    if not isinstance(content, list):
+        return message
+    estimated_content = []
+    for item in content:
+        if item.get("type") == "file":
+            file_metadata = item["file"].copy()
+            file_metadata.pop("file_data", None)
+            item = {**item, "file": file_metadata}
+        estimated_content.append(item)
+    return {**message, "content": estimated_content}
 
 
 def _require_text_input(request) -> str:

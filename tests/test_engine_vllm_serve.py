@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer
+from io import BytesIO
 import json
 import socket
 import sys
@@ -10,6 +11,7 @@ import threading
 import time
 import unittest
 from unittest import mock
+from urllib.error import HTTPError
 
 HAS_PYDANTIC = importlib.util.find_spec("pydantic") is not None
 
@@ -876,6 +878,25 @@ class VllmServeEngineTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
             server_thread.join(timeout=1.0)
+
+    def test_non_streaming_preserves_the_context_error_code_for_context_rejections(self) -> None:
+        engine = self._engine()
+        runtime = engine._models["gemma4"]
+        runtime.base_url = "http://127.0.0.1/v1"
+        runtime.timeout_s = 1.0
+        runtime.api_key = None
+        cases = (
+            ("This model's maximum context length is 20480 tokens.", "context_limit_exceeded", 400),
+            ("Unsupported setting.", "vllm_serve_invalid_request", 502),
+        )
+        for message, code, status in cases:
+            with self.subTest(message=message):
+                body = json.dumps({"error": {"message": message}}).encode("utf-8")
+                error = HTTPError("http://127.0.0.1/v1/chat/completions", 400, "Bad Request", {}, BytesIO(body))
+                with mock.patch.object(vllm_serve_module, "urlopen", side_effect=error):
+                    with self.assertRaises(vllm_serve_module.BackendExecutionError) as raised:
+                        engine.complete(ResponseRequest(model="gemma4", input="Hello"))
+                self.assertEqual((raised.exception.code, raised.exception.status_code), (code, status))
 
     def test_upstream_error_message_fallbacks_and_size_limit(self) -> None:
         maximum = vllm_serve_module._MAX_UPSTREAM_ERROR_BYTES

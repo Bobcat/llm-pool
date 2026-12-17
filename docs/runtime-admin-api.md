@@ -162,7 +162,9 @@ its model settings. The pool estimates input tokens from the outbound JSON
 at one token per three UTF-8 bytes, rounded up. It adds the resolved output
 budget and rejects requests above the configured limit before sending the
 model request. This is a soft token limit because provider tokenization can
-differ from the estimate. The response metric `engine_context_window` reports
+differ from the estimate. Inline file bytes are excluded from the estimate.
+Text from file extraction counts once it is in the model request.
+The response metric `engine_context_window` reports
 the configured limit. vLLM Serve reports its native context limit and rejects
 oversized requests itself.
 

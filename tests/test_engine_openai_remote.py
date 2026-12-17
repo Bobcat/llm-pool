@@ -315,43 +315,34 @@ class OpenAIRemoteEngineTests(unittest.TestCase):
                 model_path=None,
                 backend="openai_remote",
                 remote_file_mode="chat_completions_inline",
+                context_limit_tokens=512,
             ),
             base_url="https://api.example.com/v1",
             api_key_env="EXAMPLE_API_KEY",
             remote_model="provider-model",
             timeout_s=1.0,
         )
-        file_data = "data:application/pdf;base64,JVBERi0="
-        payload = engine._chat_completions_payload(
-            runtime=runtime,
-            request=ResponseRequest(
-                model="remote-model",
-                messages=[
-                    Message(
-                        role="user",
-                        content=[
-                            FileContent(
-                                file=FileSpec(
-                                    filename="paper.pdf",
-                                    file_data=file_data,
-                                )
-                            ),
-                            TextContent(text="Summarize this paper."),
-                        ],
-                    )
-                ],
-            ),
-            decoding=ResolvedDecoding(
-                beam_size=1,
-                top_k=1,
-                top_p=1.0,
-                temperature=0.2,
-                repetition_penalty=1.0,
-                max_tokens=16,
-                stop=[],
-            ),
+        engine.decoding_defaults = DecodingDefaults(max_tokens=16)
+        engine._models = {"remote-model": runtime}
+        file_data = "data:application/pdf;base64," + "JVBE" * 800
+        request = ResponseRequest(
+            model="remote-model",
+            messages=[
+                Message(
+                    role="user",
+                    content=[
+                        FileContent(file=FileSpec(filename="paper.pdf", file_data=file_data)),
+                        TextContent(text="Summarize this paper."),
+                    ],
+                )
+            ],
         )
+        upstream = {"choices": [{"message": {"content": "Summary."}}]}
+        with mock.patch.object(engine, "_post_json", return_value=upstream) as post:
+            result = engine.complete(request)
 
+        self.assertEqual(result.metrics.engine_context_window, 512)
+        payload = post.call_args.args[1]
         self.assertEqual(
             payload["messages"][0]["content"][0],
             {
