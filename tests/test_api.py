@@ -203,7 +203,7 @@ class ApiTests(unittest.TestCase):
             terminal = json.loads(first.text.splitlines()[-2].removeprefix("data: "))
             self.assertEqual(terminal["tool_calls"], [call])
             self.assertEqual(upstream.call_args.args[1]["tools"], [tool])
-            self.assertEqual(upstream.call_args.args[1]["messages"][1:], [
+            self.assertEqual(upstream.call_args.args[1]["messages"], [
                 earlier_turn[0], {**earlier_turn[1], "reasoning_content": ""},
                 *earlier_turn[2:], user,
             ])
@@ -215,7 +215,7 @@ class ApiTests(unittest.TestCase):
             final = client.post("/v1/responses", json={**request, "tools": [], "messages": final_history})
             self.assertEqual(final.status_code, 200, final.text)
             self.assertIn('"output_text": "Tulip"', final.text)
-            self.assertEqual(upstream.call_args.args[1]["messages"][1:], final_history)
+            self.assertEqual(upstream.call_args.args[1]["messages"], final_history)
 
     def test_ordered_system_message_validation_and_admission(self) -> None:
         user = {"role": "user", "content": "Hello"}

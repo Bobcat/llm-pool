@@ -54,6 +54,17 @@ class FakeProcess:
 
 @unittest.skipUnless(HAS_PYDANTIC, "pydantic not installed")
 class SglangServeEngineTests(unittest.TestCase):
+    def test_sends_a_system_message_only_for_instructions(self) -> None:
+        engine = sglang_serve_module.SglangServeEngine.__new__(sglang_serve_module.SglangServeEngine)
+        for instructions in (None, ""):
+            request = ResponseRequest(model="m", input="Hello", instructions=instructions)
+            self.assertEqual(engine._chat_messages(request), [{"role": "user", "content": "Hello"}])
+        request = ResponseRequest(model="m", input="Hello", instructions=" ")
+        self.assertEqual(
+            engine._chat_messages(request),
+            [{"role": "system", "content": " "}, {"role": "user", "content": "Hello"}],
+        )
+
     def test_rejects_max_running_requests_in_extra_args(self) -> None:
         for extra_args in (
             ("--max-running-requests", "8"),

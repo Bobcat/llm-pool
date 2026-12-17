@@ -34,7 +34,6 @@ from .common import _exception_message
 from .common import _resolve_request_remote_thinking
 
 
-_DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant. Return only the response."
 _REMOTE_API_KIND = "chat_completions"
 _REMOTE_HEALTH_CHECK = "config_only"
 _REMOTE_THINKING_VALUES = {"enabled", "disabled"}
@@ -184,12 +183,11 @@ class OpenAIRemoteEngine:
         decoding: ResolvedDecoding,
         extracted_file_contents: list[str] | None = None,
     ) -> dict[str, object]:
-        system_prompt = request.instructions or _DEFAULT_SYSTEM_PROMPT
         include_files = runtime.config.remote_file_mode != "files_extract"
         remote_thinking = _resolve_request_remote_thinking(request, runtime.config.remote_thinking)
-        messages: list[dict[str, object]] = [
-            {"role": "system", "content": system_prompt},
-        ]
+        messages: list[dict[str, object]] = (
+            [{"role": "system", "content": request.instructions}] if request.instructions else []
+        )
         for file_content in extracted_file_contents or []:
             messages.append({"role": "system", "content": file_content})
         if request.messages is not None:

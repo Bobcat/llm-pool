@@ -134,6 +134,17 @@ class VllmServeEngineTests(unittest.TestCase):
         }
         return engine
 
+    def test_sends_a_system_message_only_for_instructions(self) -> None:
+        engine = vllm_serve_module.VllmServeEngine.__new__(vllm_serve_module.VllmServeEngine)
+        for instructions in (None, ""):
+            request = ResponseRequest(model="m", input="Hello", instructions=instructions)
+            self.assertEqual(engine._chat_messages(request), [{"role": "user", "content": "Hello"}])
+        request = ResponseRequest(model="m", input="Hello", instructions=" ")
+        self.assertEqual(
+            engine._chat_messages(request),
+            [{"role": "system", "content": " "}, {"role": "user", "content": "Hello"}],
+        )
+
     @staticmethod
     def _fake_open_stream(upstream, captured: dict[str, object] | None = None):
         connection = mock.Mock()
@@ -259,7 +270,7 @@ class VllmServeEngineTests(unittest.TestCase):
         self.assertEqual(payload["top_p"], 1.0)
         self.assertEqual(payload["max_tokens"], 4096)
         self.assertEqual(payload["chat_template_kwargs"], {"enable_thinking": False})
-        self.assertEqual(payload["messages"][1]["content"][1]["type"], "image_url")
+        self.assertEqual(payload["messages"][0]["content"][1]["type"], "image_url")
         self.assertEqual(
             [(event.type, event.delta) for event in events],
             [

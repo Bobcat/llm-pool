@@ -345,7 +345,7 @@ class OpenAIRemoteEngineTests(unittest.TestCase):
         )
 
         self.assertEqual(
-            payload["messages"][1]["content"][0],
+            payload["messages"][0]["content"][0],
             {
                 "type": "file",
                 "file": {
@@ -354,7 +354,7 @@ class OpenAIRemoteEngineTests(unittest.TestCase):
                 },
             },
         )
-        self.assertEqual(payload["messages"][1]["content"][1]["type"], "text")
+        self.assertEqual(payload["messages"][0]["content"][1]["type"], "text")
 
     def test_files_extract_uploads_reads_cleans_up_and_injects_content(self) -> None:
         settings = AppSettings(
@@ -451,12 +451,8 @@ class OpenAIRemoteEngineTests(unittest.TestCase):
         self.assertIn(b'filename="paper.pdf"', captured["upload_body"])
         self.assertIn(b"%PDF-", captured["upload_body"])
         self.assertEqual(
-            captured["chat_body"]["messages"][:2],
+            captured["chat_body"]["messages"][:1],
             [
-                {
-                    "role": "system",
-                    "content": "You are a helpful assistant. Return only the response.",
-                },
                 {
                     "role": "system",
                     "content": "Provider-formatted PDF contents",
@@ -464,7 +460,7 @@ class OpenAIRemoteEngineTests(unittest.TestCase):
             ],
         )
         self.assertEqual(
-            captured["chat_body"]["messages"][2],
+            captured["chat_body"]["messages"][1],
             {
                 "role": "user",
                 "content": [

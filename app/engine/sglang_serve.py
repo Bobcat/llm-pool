@@ -34,7 +34,6 @@ from .common import _exception_message
 from .common import _resolve_request_enable_thinking
 
 
-_DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant. Return only the response."
 
 
 @dataclass
@@ -424,9 +423,9 @@ class SglangServeEngine:
         return payload
 
     def _chat_messages(self, request: ResponseRequest) -> list[dict[str, object]]:
-        messages: list[dict[str, object]] = [
-            {"role": "system", "content": request.instructions or _DEFAULT_SYSTEM_PROMPT}
-        ]
+        messages: list[dict[str, object]] = (
+            [{"role": "system", "content": request.instructions}] if request.instructions else []
+        )
         if request.messages is not None:
             for message in request.messages:
                 messages.append(self._message_payload(message))
