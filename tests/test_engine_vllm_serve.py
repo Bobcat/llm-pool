@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer
+from io import BytesIO
 import json
 import socket
 import sys
@@ -10,6 +11,7 @@ import threading
 import time
 import unittest
 from unittest import mock
+from urllib.error import HTTPError
 
 HAS_PYDANTIC = importlib.util.find_spec("pydantic") is not None
 
@@ -226,6 +228,7 @@ class VllmServeEngineTests(unittest.TestCase):
                     "usage": {
                         "prompt_tokens": 10, "completion_tokens": 3,
                         "prompt_tokens_details": {"cached_tokens": 0},
+                        "completion_tokens_details": {"reasoning_tokens": 1},
                     },
                 },
                 "[DONE]",
@@ -285,6 +288,7 @@ class VllmServeEngineTests(unittest.TestCase):
         self.assertEqual(result.metrics.engine_context_window, 20480)
         self.assertEqual(result.metrics.engine_cached_prompt_tokens, 0)
         self.assertEqual(result.metrics.engine_output_tokens, 3)
+        self.assertEqual(result.metrics.engine_reasoning_tokens, 1)
         self.assertEqual(result.metrics.engine_finish_reason, "stop")
         self.assertEqual(
             result.metadata["upstream_response"]["choices"][0]["finish_reason"],
@@ -838,7 +842,7 @@ class VllmServeEngineTests(unittest.TestCase):
                 content_length = int(self.headers.get("Content-Length", "0"))
                 self.rfile.read(content_length)
                 body = json.dumps(
-                    {"error": {"message": "context length exceeded"}}
+                    {"error": {"message": "This model's maximum context length is 20480 tokens."}}
                 ).encode("utf-8")
                 self.send_response(400)
                 self.send_header("Content-Type", "application/json")
@@ -867,13 +871,32 @@ class VllmServeEngineTests(unittest.TestCase):
                     CancellationToken(),
                 )
 
-            self.assertEqual(exc_info.exception.code, "vllm_serve_invalid_request")
-            self.assertEqual(exc_info.exception.status_code, 502)
-            self.assertEqual(exc_info.exception.message, "context length exceeded")
+            self.assertEqual(exc_info.exception.code, "context_limit_exceeded")
+            self.assertEqual(exc_info.exception.status_code, 400)
+            self.assertEqual(exc_info.exception.message, "This model's maximum context length is 20480 tokens.")
         finally:
             server.shutdown()
             server.server_close()
             server_thread.join(timeout=1.0)
+
+    def test_non_streaming_preserves_the_context_error_code_for_context_rejections(self) -> None:
+        engine = self._engine()
+        runtime = engine._models["gemma4"]
+        runtime.base_url = "http://127.0.0.1/v1"
+        runtime.timeout_s = 1.0
+        runtime.api_key = None
+        cases = (
+            ("This model's maximum context length is 20480 tokens.", "context_limit_exceeded", 400),
+            ("Unsupported setting.", "vllm_serve_invalid_request", 502),
+        )
+        for message, code, status in cases:
+            with self.subTest(message=message):
+                body = json.dumps({"error": {"message": message}}).encode("utf-8")
+                error = HTTPError("http://127.0.0.1/v1/chat/completions", 400, "Bad Request", {}, BytesIO(body))
+                with mock.patch.object(vllm_serve_module, "urlopen", side_effect=error):
+                    with self.assertRaises(vllm_serve_module.BackendExecutionError) as raised:
+                        engine.complete(ResponseRequest(model="gemma4", input="Hello"))
+                self.assertEqual((raised.exception.code, raised.exception.status_code), (code, status))
 
     def test_upstream_error_message_fallbacks_and_size_limit(self) -> None:
         maximum = vllm_serve_module._MAX_UPSTREAM_ERROR_BYTES
@@ -1196,7 +1219,11 @@ class VllmServeEngineTests(unittest.TestCase):
         engine._models = {"gemma4": runtime}
         upstream = {
             "choices": [{"message": {"content": "391", "reasoning": "Calculate first."}}],
-            "usage": {"prompt_tokens": 10, "completion_tokens": 7},
+            "usage": {
+                "prompt_tokens": 10,
+                "completion_tokens": 7,
+                "completion_tokens_details": {"reasoning_tokens": 4},
+            },
         }
         with mock.patch.object(engine, "_post_json", return_value=upstream) as post:
             result = engine.complete(
@@ -1209,6 +1236,7 @@ class VllmServeEngineTests(unittest.TestCase):
         )
         self.assertEqual(result.text, "391")
         self.assertEqual(result.reasoning_text, "Calculate first.")
+        self.assertEqual(result.metrics.engine_reasoning_tokens, 4)
 
         with mock.patch.object(engine, "_post_json", return_value=upstream) as post:
             engine.complete(ResponseRequest(model="gemma4", input="17 * 23?", thinking="disabled"))

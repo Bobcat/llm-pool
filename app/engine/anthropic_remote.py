@@ -21,6 +21,7 @@ from app.schemas import TextContent
 from .common import BackendExecutionError
 from .common import LOGGER
 from .common import ResolvedDecoding
+from .common import _check_remote_context_limit
 from .common import _exception_message
 from .common import _resolve_request_remote_thinking
 
@@ -98,6 +99,11 @@ class AnthropicRemoteEngine:
             request=request,
             decoding=decoding,
         )
+        _check_remote_context_limit(
+            payload,
+            limit_tokens=runtime.config.context_limit_tokens,
+            max_output_tokens=decoding.max_tokens,
+        )
 
         started = time.perf_counter()
         response_payload, response_headers = self._post_json(runtime, payload)
@@ -123,6 +129,7 @@ class AnthropicRemoteEngine:
                 engine_prompt_tokens=prompt_tokens,
                 engine_cached_prompt_tokens=cached_prompt_tokens,
                 engine_output_tokens=output_tokens,
+                engine_context_window=runtime.config.context_limit_tokens,
                 engine_finish_reason=self._finish_reason(response_payload),
                 engine_tokens_per_second=tokens_per_second,
             ),

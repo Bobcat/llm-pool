@@ -174,6 +174,7 @@ class ApiTests(unittest.TestCase):
             "backend": "openai_remote", "remote_api_kind": "chat_completions", "remote_tool_calling": True,
             "remote_base_url": "https://example.test", "remote_api_key_env": "TOOL_TEST_KEY",
             "remote_model": "test-model", "remote_thinking": "enabled",
+            "context_limit_tokens": 2048,
         }
         settings = json.dumps({"engine": {"models": {"chat": profile}}})
         tool = {"type": "function", "function": {"name": "fixture", "description": "Read a test value", "parameters": {}}}
@@ -198,6 +199,7 @@ class ApiTests(unittest.TestCase):
         ):
             catalog, = client.get("/v1/admin/models").json()["models"]
             self.assertTrue(catalog["capabilities"]["tool_calling"])
+            self.assertEqual(catalog["context_limit_tokens"], 2048)
             first = client.post("/v1/responses", json={**request, "messages": [*earlier_turn, user]})
             self.assertEqual(first.status_code, 200, first.text)
             terminal = json.loads(first.text.splitlines()[-2].removeprefix("data: "))
@@ -216,6 +218,14 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(final.status_code, 200, final.text)
             self.assertIn('"output_text": "Tulip"', final.text)
             self.assertEqual(upstream.call_args.args[1]["messages"], final_history)
+
+            oversized_result = {**result, "content": "é" * 3200}
+            rejected = client.post("/v1/responses", json={
+                **request, "messages": [*earlier_turn, user, assistant, oversized_result],
+            })
+            self.assertEqual(rejected.status_code, 400, rejected.text)
+            self.assertEqual(rejected.json()["detail"]["code"], "context_limit_exceeded")
+            self.assertEqual(upstream.call_count, 2)
 
     def test_ordered_system_message_validation_and_admission(self) -> None:
         user = {"role": "user", "content": "Hello"}

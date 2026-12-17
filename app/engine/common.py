@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from dataclasses import field
+import json
 import logging
 from pathlib import Path
 import subprocess
@@ -54,6 +55,13 @@ def _chat_completion_metadata(payload: dict[str, Any]) -> dict[str, Any]:
                 }
             metadata["choices"].append(choice_metadata)
     return metadata
+
+
+def _chat_completion_reasoning_tokens(payload: dict[str, Any]) -> int | None:
+    usage = payload.get("usage")
+    details = usage.get("completion_tokens_details") if isinstance(usage, dict) else None
+    tokens = details.get("reasoning_tokens") if isinstance(details, dict) else None
+    return tokens if type(tokens) is int and tokens >= 0 else None
 
 
 def _chat_completion_finish_reason(payload: dict[str, Any]) -> str | None:
@@ -922,6 +930,47 @@ class BackendExecutionError(RuntimeError):
         self.code = code
         self.status_code = status_code
         self.message = message
+
+
+def _check_remote_context_limit(
+    payload: dict[str, Any],
+    *,
+    limit_tokens: int | None,
+    max_output_tokens: int,
+) -> None:
+    if limit_tokens is None:
+        return
+    estimated_payload = {
+        **payload,
+        "messages": [_message_without_inline_file_data(message) for message in payload["messages"]],
+    }
+    # Estimate one token per three UTF-8 bytes of compact request JSON.
+    size = len(json.dumps(estimated_payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+    estimated_input_tokens = (size + 2) // 3
+    if estimated_input_tokens + max_output_tokens > limit_tokens:
+        raise RequestAdmissionError(
+            code="context_limit_exceeded",
+            status_code=400,
+            message=(
+                f"The estimated input ({estimated_input_tokens} tokens) and requested output "
+                f"({max_output_tokens} tokens) exceed the configured context limit "
+                f"({limit_tokens} tokens)."
+            ),
+        )
+
+
+def _message_without_inline_file_data(message: dict[str, Any]) -> dict[str, Any]:
+    content = message.get("content")
+    if not isinstance(content, list):
+        return message
+    estimated_content = []
+    for item in content:
+        if item.get("type") == "file":
+            file_metadata = item["file"].copy()
+            file_metadata.pop("file_data", None)
+            item = {**item, "file": file_metadata}
+        estimated_content.append(item)
+    return {**message, "content": estimated_content}
 
 
 def _require_text_input(request) -> str:

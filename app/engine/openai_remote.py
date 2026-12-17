@@ -30,6 +30,8 @@ from .common import LOGGER
 from .common import ResolvedDecoding
 from .common import _chat_completion_finish_reason
 from .common import _chat_completion_metadata
+from .common import _chat_completion_reasoning_tokens
+from .common import _check_remote_context_limit
 from .common import _exception_message
 from .common import _resolve_request_remote_thinking
 
@@ -90,6 +92,11 @@ class OpenAIRemoteEngine:
             decoding=decoding,
             extracted_file_contents=extracted_file_contents,
         )
+        _check_remote_context_limit(
+            payload,
+            limit_tokens=runtime.config.context_limit_tokens,
+            max_output_tokens=decoding.max_tokens,
+        )
 
         started = time.perf_counter()
         response_payload = self._post_json(runtime, payload)
@@ -126,6 +133,8 @@ class OpenAIRemoteEngine:
                 engine_prompt_tokens=prompt_tokens,
                 engine_cached_prompt_tokens=cached_prompt_tokens,
                 engine_output_tokens=output_tokens,
+                engine_reasoning_tokens=_chat_completion_reasoning_tokens(response_payload),
+                engine_context_window=runtime.config.context_limit_tokens,
                 engine_finish_reason=_chat_completion_finish_reason(response_payload),
                 engine_tokens_per_second=tokens_per_second,
             ),

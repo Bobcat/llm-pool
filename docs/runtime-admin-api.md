@@ -147,6 +147,7 @@ Request error codes include:
 - `presence_penalty_unsupported`
 - `skip_special_tokens_unsupported`
 - `response_format_unsupported`
+- `context_limit_exceeded`
 - `fairness_key_queue_full`
 - `executor_queue_full`
 
@@ -155,6 +156,21 @@ Requests may optionally include `thinking: "default" | "enabled" | "disabled"`.
 accepted only when the selected model advertises those values in
 `capabilities.thinking_modes`; otherwise the request is rejected with
 `400 thinking_unsupported`.
+
+An `openai_remote` or `anthropic_remote` model can set `context_limit_tokens` in
+its model settings. The pool estimates input tokens from the outbound JSON
+at one token per three UTF-8 bytes, rounded up. It adds the resolved output
+budget and rejects requests above the configured limit before sending the
+model request. This is a soft token limit because provider tokenization can
+differ from the estimate. Inline file bytes are excluded from the estimate.
+Text from file extraction counts once it is in the model request.
+The response metric `engine_context_window` reports
+the configured limit. vLLM Serve reports its native context limit and rejects
+oversized requests itself.
+
+The optional response metric `engine_reasoning_tokens` carries the count
+reported by vLLM Serve or the OpenAI-compatible provider. It is included in
+`engine_output_tokens` and is unset when the provider omits it.
 
 An explicit `decoding.presence_penalty` from -2 to 2 is forwarded for
 `vllm_serve` requests. Other backends return `400 presence_penalty_unsupported`.
@@ -188,6 +204,10 @@ Mixed-source requests may omit `source_lang_code`, or set it to `"auto"` or `"mi
 ### `GET /v1/admin/models`
 
 Returns all known models from merged config together with their live runtime state.
+
+`context_limit_tokens` reports the configured remote budget or the effective
+limit reported by loaded vLLM Serve replicas. The field is unset when the
+limit is unknown.
 
 This endpoint is the main UI source of truth.
 
