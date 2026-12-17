@@ -56,6 +56,17 @@ class FakeProcess:
 
 @unittest.skipUnless(HAS_PYDANTIC, "pydantic not installed")
 class TrtllmServeEngineTests(unittest.TestCase):
+    def test_sends_a_system_message_only_for_instructions(self) -> None:
+        engine = trtllm_serve_module.TrtllmServeEngine.__new__(trtllm_serve_module.TrtllmServeEngine)
+        for instructions in (None, ""):
+            request = ResponseRequest(model="m", input="Hello", instructions=instructions)
+            self.assertEqual(engine._chat_messages(request), [{"role": "user", "content": "Hello"}])
+        request = ResponseRequest(model="m", input="Hello", instructions=" ")
+        self.assertEqual(
+            engine._chat_messages(request),
+            [{"role": "system", "content": " "}, {"role": "user", "content": "Hello"}],
+        )
+
     def test_rejects_max_batch_size_in_extra_args(self) -> None:
         for extra_args in (
             ("--max_batch_size", "8"),

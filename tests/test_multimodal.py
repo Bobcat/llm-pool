@@ -375,7 +375,7 @@ class OpenAIRemoteMultimodalPayloadTests(unittest.TestCase):
     def test_string_input_passes_through_as_string_content(self) -> None:
         request = ResponseRequest(model="remote-model", input="Hello")
         captured = self._build_engine_and_capture(request)
-        user_message = captured["body"]["messages"][1]
+        user_message = captured["body"]["messages"][0]
         self.assertEqual(user_message["role"], "user")
         self.assertEqual(user_message["content"], "Hello")
 
@@ -388,7 +388,7 @@ class OpenAIRemoteMultimodalPayloadTests(unittest.TestCase):
             ],
         )
         captured = self._build_engine_and_capture(request)
-        user_message = captured["body"]["messages"][1]
+        user_message = captured["body"]["messages"][0]
         self.assertEqual(user_message["role"], "user")
         self.assertIsInstance(user_message["content"], list)
         self.assertEqual(len(user_message["content"]), 2)

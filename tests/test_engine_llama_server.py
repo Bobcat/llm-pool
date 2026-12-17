@@ -60,6 +60,17 @@ class FakeProcess:
 
 @unittest.skipUnless(HAS_PYDANTIC, "pydantic not installed")
 class LlamaServerEngineTests(unittest.TestCase):
+    def test_sends_a_system_message_only_for_instructions(self) -> None:
+        engine = llama_server_module.LlamaServerEngine.__new__(llama_server_module.LlamaServerEngine)
+        for instructions in (None, ""):
+            request = ResponseRequest(model="m", input="Hello", instructions=instructions)
+            self.assertEqual(engine._chat_messages(request), [{"role": "user", "content": "Hello"}])
+        request = ResponseRequest(model="m", input="Hello", instructions=" ")
+        self.assertEqual(
+            engine._chat_messages(request),
+            [{"role": "system", "content": " "}, {"role": "user", "content": "Hello"}],
+        )
+
     def test_rejects_parallel_in_extra_args(self) -> None:
         for extra_args in (("-np", "8"), ("--parallel", "8"), ("--parallel=8",)):
             with self.subTest(extra_args=extra_args):

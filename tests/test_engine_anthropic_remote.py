@@ -246,6 +246,28 @@ class AnthropicRemoteEngineTests(unittest.TestCase):
         self.assertEqual(payload["system"], "System")
         self.assertEqual(payload["thinking"], {"type": "between_tools"})
 
+    def test_payload_has_no_system_without_instructions(self) -> None:
+        engine = anthropic_remote_module.AnthropicRemoteEngine.__new__(
+            anthropic_remote_module.AnthropicRemoteEngine
+        )
+        runtime = anthropic_remote_module.AnthropicRemoteModelRuntime(
+            config=ModelSettings(model_path=None, backend="anthropic_remote", remote_thinking="disabled"),
+            base_url="https://api.anthropic.com/v1",
+            api_key_env="ANTHROPIC_TEST_API_KEY",
+            remote_model="claude-sonnet-5-5",
+            timeout_s=10.0,
+        )
+        decoding = ResolvedDecoding(
+            beam_size=1, top_k=20, top_p=0.9, temperature=0.0, repetition_penalty=1.0, max_tokens=100, stop=[],
+        )
+        for instructions in (None, ""):
+            payload = engine._messages_payload(
+                runtime=runtime,
+                request=ResponseRequest(model="claude-test", input="Hello", instructions=instructions),
+                decoding=decoding,
+            )
+            self.assertNotIn("system", payload)
+
     def test_enabled_thinking_is_rejected(self) -> None:
         engine = anthropic_remote_module.AnthropicRemoteEngine.__new__(
             anthropic_remote_module.AnthropicRemoteEngine

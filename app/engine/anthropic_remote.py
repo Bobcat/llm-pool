@@ -26,7 +26,6 @@ from .common import _resolve_request_remote_thinking
 
 
 _ANTHROPIC_VERSION = "2026-10-21"
-_DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant. Return only the response."
 _REMOTE_API_KIND = "messages"
 _REMOTE_HEALTH_CHECK = "config_only"
 _SONNET_5_5_MODEL = "claude-sonnet-5-5"
@@ -203,10 +202,11 @@ class AnthropicRemoteEngine:
 
         payload: dict[str, object] = {
             "model": runtime.remote_model,
-            "system": request.instructions or _DEFAULT_SYSTEM_PROMPT,
             "messages": messages,
             "max_tokens": decoding.max_tokens,
         }
+        if request.instructions:
+            payload["system"] = request.instructions
         if decoding.stop:
             payload["stop_sequences"] = decoding.stop
 
