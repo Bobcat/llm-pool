@@ -326,6 +326,7 @@ class ResponseMetrics(BaseModel):
     engine_prompt_tokens: int | None = None
     engine_cached_prompt_tokens: int | None = None
     engine_output_tokens: int | None = None
+    engine_reasoning_tokens: int | None = None
     engine_context_window: int | None = None
     engine_finish_reason: str | None = None
     engine_tokens_per_second: float | None = None
@@ -427,6 +428,7 @@ class AdminModelEntry(BaseModel):
     name: str
     display: ModelDisplay | None = None
     resolved_backend: str
+    context_limit_tokens: int | None = Field(default=None, gt=0)
     configured_enabled: bool
     runtime_state: Literal["unloaded", "loading", "loaded", "unloading", "failed"]
     is_loaded: bool

@@ -67,6 +67,7 @@ class ModelSettings:
     remote_base_url: str | None = None
     remote_api_key_env: str | None = None
     remote_model: str | None = None
+    context_limit_tokens: int | None = None
     remote_timeout_s: float = 60.0
     remote_health_check: str = "config_only"
     remote_max_retries: int = 0
@@ -294,6 +295,13 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
         remote_api_kind = _coerce_optional_str(model_payload.get("remote_api_kind"))
         if remote_api_kind is not None:
             remote_api_kind = remote_api_kind.lower()
+        context_limit_tokens = None
+        if resolved_backend in {"openai_remote", "anthropic_remote"}:
+            context_limit_tokens = model_payload.get("context_limit_tokens")
+            if context_limit_tokens is not None and (
+                type(context_limit_tokens) is not int or context_limit_tokens <= 0
+            ):
+                raise ValueError(f"engine.models.{model_name}.context_limit_tokens must be a positive integer")
         remote_health_check = str(model_payload.get("remote_health_check", "config_only")).strip().lower()
         if remote_health_check == "":
             remote_health_check = "config_only"
@@ -397,6 +405,7 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             remote_base_url=_coerce_optional_str(model_payload.get("remote_base_url")),
             remote_api_key_env=_coerce_optional_str(model_payload.get("remote_api_key_env")),
             remote_model=_coerce_optional_str(model_payload.get("remote_model")),
+            context_limit_tokens=context_limit_tokens,
             remote_timeout_s=float(model_payload.get("remote_timeout_s", 60.0)),
             remote_health_check=remote_health_check,
             remote_max_retries=int(model_payload.get("remote_max_retries", 0)),

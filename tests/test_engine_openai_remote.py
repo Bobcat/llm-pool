@@ -74,6 +74,7 @@ class OpenAIRemoteEngineTests(unittest.TestCase):
                         remote_base_url="https://api.example.com/v1/",
                         remote_api_key_env="EXAMPLE_API_KEY",
                         remote_model="provider-model",
+                        context_limit_tokens=262144,
                         remote_timeout_s=12.5,
                         remote_thinking="disabled",
                         remote_prompt_cache_key_enabled=True,
@@ -151,6 +152,8 @@ class OpenAIRemoteEngineTests(unittest.TestCase):
         self.assertEqual(result.metrics.engine_prompt_tokens, 12)
         self.assertEqual(result.metrics.engine_cached_prompt_tokens, 8)
         self.assertEqual(result.metrics.engine_output_tokens, 5)
+        self.assertIsNone(result.metrics.engine_reasoning_tokens)
+        self.assertEqual(result.metrics.engine_context_window, 262144)
         self.assertEqual(result.metrics.engine_finish_reason, "stop")
         self.assertEqual(result.metadata["upstream_response"]["id"], "upstream-123")
         self.assertEqual(result.metadata["upstream_response"]["model"], "provider-model")
@@ -223,7 +226,11 @@ class OpenAIRemoteEngineTests(unittest.TestCase):
         }
         upstream = {
             "choices": [{"message": {"content": "391", "reasoning_content": "17 times 23 is 391."}}],
-            "usage": {"prompt_tokens": 10, "completion_tokens": 8},
+            "usage": {
+                "prompt_tokens": 10,
+                "completion_tokens": 8,
+                "completion_tokens_details": {"reasoning_tokens": 6},
+            },
         }
         with mock.patch.object(engine, "_post_json", return_value=upstream) as post:
             result = engine.complete(
@@ -233,6 +240,7 @@ class OpenAIRemoteEngineTests(unittest.TestCase):
         self.assertEqual(post.call_args.args[1]["thinking"], {"type": "enabled"})
         self.assertEqual(result.text, "391")
         self.assertEqual(result.reasoning_text, "17 times 23 is 391.")
+        self.assertEqual(result.metrics.engine_reasoning_tokens, 6)
 
     def test_reasoning_effort_controls_remote_thinking(self) -> None:
         engine = openai_remote_module.OpenAIRemoteEngine.__new__(

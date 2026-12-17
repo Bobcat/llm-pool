@@ -35,6 +35,7 @@ from .common import LOGGER
 from .common import ResolvedDecoding
 from .common import _chat_completion_finish_reason
 from .common import _chat_completion_metadata
+from .common import _chat_completion_reasoning_tokens
 from .common import _exception_message
 from .common import _request_explicitly_enables_thinking
 from .common import _resolve_request_enable_thinking
@@ -132,6 +133,7 @@ class VllmServeEngine:
                 backend_inference_wall_ms=wall_s * 1000.0,
                 engine_prompt_tokens=prompt_tokens,
                 engine_output_tokens=output_tokens,
+                engine_reasoning_tokens=_chat_completion_reasoning_tokens(response_payload),
                 engine_cached_prompt_tokens=cached_tokens,
                 engine_context_window=runtime.context_window,
                 engine_finish_reason=finish_reason,
@@ -170,6 +172,7 @@ class VllmServeEngine:
         prompt_tokens: int | None = None
         output_tokens: int | None = None
         cached_tokens: int | None = None
+        reasoning_tokens: int | None = None
         finish_reason: str | None = None
         saw_done = False
         text_started = False
@@ -236,6 +239,9 @@ class VllmServeEngine:
                     output_tokens = chunk_output_tokens
                 if chunk_cached_tokens is not None:
                     cached_tokens = chunk_cached_tokens
+                chunk_reasoning_tokens = _chat_completion_reasoning_tokens(chunk)
+                if chunk_reasoning_tokens is not None:
+                    reasoning_tokens = chunk_reasoning_tokens
 
                 choices = chunk.get("choices")
                 if not isinstance(choices, list) or not choices:
@@ -357,6 +363,7 @@ class VllmServeEngine:
                 backend_inference_wall_ms=wall_s * 1000.0,
                 engine_prompt_tokens=prompt_tokens,
                 engine_output_tokens=output_tokens,
+                engine_reasoning_tokens=reasoning_tokens,
                 engine_cached_prompt_tokens=cached_tokens,
                 engine_context_window=runtime.context_window,
                 engine_finish_reason=finish_reason,
@@ -845,7 +852,14 @@ class VllmServeEngine:
         return headers
 
     def _map_http_error(self, exc: HTTPError) -> BackendExecutionError:
-        return self._map_http_status(int(exc.code))
+        status = int(exc.code)
+        upstream_message = None
+        if status == 400:
+            try:
+                upstream_message = self._upstream_error_message(exc.read(_MAX_UPSTREAM_ERROR_BYTES + 1))
+            except (OSError, HTTPException):
+                pass
+        return self._map_http_status(status, upstream_message=upstream_message)
 
     @staticmethod
     def _map_http_status(
@@ -853,6 +867,12 @@ class VllmServeEngine:
         *,
         upstream_message: str | None = None,
     ) -> BackendExecutionError:
+        if status == 400 and upstream_message and upstream_message.startswith("This model's maximum context length is "):
+            return BackendExecutionError(
+                code="context_limit_exceeded",
+                status_code=400,
+                message=upstream_message,
+            )
         if status in {401, 403}:
             return BackendExecutionError(
                 code="vllm_serve_authentication_failure",

@@ -684,10 +684,18 @@ class ModelRouterEngine:
             vram_estimate_source,
         ) = self._vram_estimate_locked(model_name, model_settings)
         current_replica_count = self._current_replica_count_locked(model_name, model_settings)
+        context_limit_tokens = model_settings.context_limit_tokens
+        if state.resolved_backend == "vllm_serve":
+            limits = [
+                getattr(self._models[replica_id], "context_window", None)
+                for replica_id in self._loaded_replica_ids.get(model_name, ())
+            ]
+            context_limit_tokens = min(limits) if limits and all(limit is not None for limit in limits) else None
         return {
             "name": model_name,
             "display": model_settings.display,
             "resolved_backend": state.resolved_backend,
+            "context_limit_tokens": context_limit_tokens,
             "configured_enabled": state.configured_enabled,
             "runtime_state": state.lifecycle,
             "is_loaded": state.lifecycle == "loaded",
