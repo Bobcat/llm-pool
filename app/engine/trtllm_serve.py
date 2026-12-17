@@ -37,8 +37,6 @@ from .common import _exception_message
 from .common import _resolve_request_enable_thinking
 
 
-
-
 @dataclass
 class TrtllmServeModelRuntime:
     config: ModelSettings

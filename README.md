@@ -271,7 +271,7 @@ the latest usage reported by vLLM before the disconnect.
 | `messages` | `array` | conditional | none | Multi-turn conversation. The final message has role `user` or, for tool-enabled streaming models, `tool`. See `capabilities.multi_turn`. |
 | `tools` | `array` | no | `[]` | Function definitions for native SSE. Requires `stream: true` and `capabilities.tool_calling`. |
 | `parallel_tool_calls` | `boolean` | no | `false` | Set to `true` to allow more than one call per response when `tools` is set. |
-| `instructions` | `string \| null` | no | `null` | System prompt or high-level guidance. Without it, or when empty, `vllm_serve`, `llama_server`, `sglang_serve`, `trtllm_serve`, `openai_remote` and `anthropic_remote` send no system prompt. Omit for `translategemma_template`. |
+| `instructions` | `string \| null` | no | `null` | System prompt or high-level guidance. Without it, or when empty, `vllm_serve`, `llama_server`, `sglang_serve`, `trtllm_serve`, `openai_remote` and `anthropic_remote` send no system prompt; the in-process backends (`vllm`, `llama_cpp`, `ct2`, `exllamav3`) send a fixed one, and a model's chat template may add its own default. Omit for `translategemma_template`. |
 | `source_lang_code` | `string \| null` | no | `null` | Source language for translation models. For `translategemma_template`, omit it or use `"auto"`/`"mixed"` to translate mixed-source input. |
 | `target_lang_code` | `string \| null` | no | `null` | Required for `prompt_format: "translategemma_template"`. |
 | `allow_remote` | `boolean` | no | `false` | Must be `true` for all remote models. |

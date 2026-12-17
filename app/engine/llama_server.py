@@ -29,8 +29,6 @@ from .common import _chat_completion_metadata
 from .common import _exception_message
 
 
-
-
 @dataclass
 class LlamaServerModelRuntime:
     config: ModelSettings
