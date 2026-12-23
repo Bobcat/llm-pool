@@ -231,8 +231,6 @@ def stream_chat_completion(
                             break
     except Exception as exc:
         if not cancellation.cancelled:
-            if isinstance(exc, (ValueError, RecursionError)):
-                raise parse_error("returned invalid data") from exc
             if isinstance(exc, TimeoutError):
                 raise BackendExecutionError(
                     code=f"{prefix}_timeout", status_code=504, message="Streaming chat completion timed out",
@@ -242,6 +240,8 @@ def stream_chat_completion(
                     code=f"{prefix}_connection_error", status_code=502,
                     message="Streaming chat completion connection failed",
                 ) from exc
+            if isinstance(exc, (ValueError, RecursionError)):
+                raise parse_error("returned invalid data") from exc
             raise
 
     tool_calls = ()
@@ -256,6 +256,8 @@ def stream_chat_completion(
                 raise ValueError("tool calls require unique ids")
         except ValueError as exc:
             raise parse_error("returned incomplete tool calls") from exc
+    elif tool_fragments and finish_reason != "length":
+        raise parse_error("returned tool calls without a tool_calls finish reason")
     elif not text_parts and reasoning_parts and not (
         finish_reason == "length" and (remote or _request_explicitly_enables_thinking(request))
     ):

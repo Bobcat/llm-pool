@@ -6,6 +6,7 @@ import importlib.util
 from io import BytesIO
 import json
 import os
+import ssl
 import threading
 import unittest
 from unittest import mock
@@ -217,6 +218,39 @@ class RemoteStreamingTests(unittest.TestCase):
             self.assertIn(error.exception.code, {"upstream_server_error", "upstream_response_parse_failure"})
             self.assertNotIn("private provider data", error.exception.message)
             upstream.assert_called_once()
+
+    def test_tool_fragments_require_a_tool_finish_unless_output_was_truncated(self):
+        request = ResponseRequest(
+            model="chat", input="Search", allow_remote=True, stream=True,
+            tools=[{"function": {"name": "find", "description": "Find", "parameters": {}}}],
+        )
+        engine = self.engine()
+        call = {"index": 0, "id": "a", "function": {"name": "find", "arguments": "{}"}}
+        start = choice(tool_calls=[call])
+        with (
+            mock.patch.object(engine, "_open_stream", return_value=BytesIO(sse(start, choice("stop"), b"[DONE]"))),
+            self.assertRaises(BackendExecutionError) as error,
+        ):
+            engine.stream(request, lambda e: True, CancellationToken())
+        self.assertEqual(error.exception.code, "upstream_response_parse_failure")
+
+        partial = choice(tool_calls=[{**call, "function": {"name": "find", "arguments": "{"}}])
+        truncated = sse(choice(content="Searching"), partial, choice("length"), b"[DONE]")
+        with mock.patch.object(engine, "_open_stream", return_value=BytesIO(truncated)):
+            result = engine.stream(request, lambda e: True, CancellationToken())
+        self.assertEqual(result.metrics.engine_finish_reason, "length")
+        self.assertEqual(result.text, "Searching")
+        self.assertFalse(result.tool_calls)
+
+    def test_certificate_failure_is_a_connection_error_before_sending(self):
+        with mock.patch("app.engine.chat_stream.HTTPSConnection", autospec=True) as tls:
+            connection = tls.return_value
+            connection.connect.side_effect = ssl.SSLCertVerificationError("untrusted certificate")
+            with self.assertRaises(BackendExecutionError) as error:
+                self.engine().stream(self.request, lambda e: True, CancellationToken())
+        self.assertEqual(error.exception.code, "upstream_connection_error")
+        connection.request.assert_not_called()
+        connection.close.assert_called_once()
 
     def test_rate_limit_has_the_same_error_code_as_json(self):
         def serve(handler, body):

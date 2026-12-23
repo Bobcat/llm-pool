@@ -325,6 +325,12 @@ for the wire format and cancellation behavior. A disconnected stream can
 leave the pool without final token counts. Cost settlement must account
 for requests that reached the provider even when usage is missing.
 
+Tool calls require streaming and a `tool_calls` finish reason. The pool
+discards unfinished calls at the output limit (`length`). Other finish
+reasons with tool fragments fail the stream. On both live backends,
+reasoning followed by only whitespace and `stop` also fails because
+there is no visible answer.
+
 ## Cost Control
 
 Remote calls can spend money, so provider-side limits should not be the only guardrail.
