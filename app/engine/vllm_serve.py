@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from dataclasses import field
-from http.client import HTTPConnection
 from http.client import HTTPException
 from http.client import HTTPResponse
 import json
@@ -11,14 +10,11 @@ import signal
 import socket
 import subprocess
 import time
-from typing import Callable
+from typing import Callable, ContextManager
 from urllib.error import HTTPError
 from urllib.error import URLError
-from urllib.parse import urlsplit
 from urllib.request import Request
 from urllib.request import urlopen
-
-from pydantic import ValidationError
 
 from app.config import AppSettings
 from app.config import ModelSettings
@@ -30,8 +26,8 @@ from app.schemas import Message
 from app.schemas import ResponseMetrics
 from app.schemas import ResponseRequest
 from app.schemas import TextContent
-from app.schemas import ToolCall
 
+from .chat_stream import open_chat_stream, stream_chat_completion
 from .common import BackendExecutionError
 from .common import LOGGER
 from .common import ResolvedDecoding
@@ -187,241 +183,13 @@ class VllmServeEngine:
             "continuous_usage_stats": True,
         }
 
-        started = time.perf_counter()
-        text_parts: list[str] = []
-        reasoning_parts: list[str] = []
-        tool_fragments: dict[int, dict[str, object]] = {}
-        metadata: dict[str, object] = {}
-        prompt_tokens: int | None = None
-        output_tokens: int | None = None
-        cached_tokens: int | None = None
-        reasoning_tokens: int | None = None
-        finish_reason: str | None = None
-        saw_done = False
-        text_started = False
-        pending_text_whitespace = ""
-
-        try:
-            response, connection, cancel_response = self._open_stream(
-                runtime,
-                payload,
-                cancellation,
-            )
-        except BackendExecutionError:
-            if not cancellation.cancelled:
-                raise
-            wall_s = max(0.0, time.perf_counter() - started)
-            return EngineResult(
-                text="",
-                metadata={"upstream_response": {}},
-                metrics=ResponseMetrics(
-                    backend_inference_wall_ms=wall_s * 1000.0,
-                    engine_finish_reason="cancelled",
-                ),
-            )
-        try:
-            for data in self._iter_sse_data(response):
-                if cancellation.cancelled:
-                    break
-                if data == "[DONE]":
-                    saw_done = True
-                    break
-                try:
-                    chunk = json.loads(data)
-                except json.JSONDecodeError as exc:
-                    raise BackendExecutionError(
-                        code="vllm_serve_response_parse_failure",
-                        status_code=502,
-                        message="vllm serve streaming chat completion returned invalid JSON",
-                    ) from exc
-                if not isinstance(chunk, dict):
-                    raise BackendExecutionError(
-                        code="vllm_serve_response_parse_failure",
-                        status_code=502,
-                        message="vllm serve streaming chat completion returned a non-object JSON response",
-                    )
-                upstream_error = chunk.get("error")
-                if isinstance(upstream_error, dict):
-                    upstream_message = upstream_error.get("message")
-                    message = (
-                        upstream_message
-                        if isinstance(upstream_message, str) and upstream_message
-                        else "vllm serve streaming chat completion failed"
-                    )
-                    raise BackendExecutionError(
-                        code="vllm_serve_error",
-                        status_code=502,
-                        message=message,
-                    )
-
-                self._merge_stream_metadata(metadata, chunk)
-                chunk_prompt_tokens, chunk_output_tokens, chunk_cached_tokens = self._extract_usage(chunk)
-                if chunk_prompt_tokens is not None:
-                    prompt_tokens = chunk_prompt_tokens
-                if chunk_output_tokens is not None:
-                    output_tokens = chunk_output_tokens
-                if chunk_cached_tokens is not None:
-                    cached_tokens = chunk_cached_tokens
-                chunk_reasoning_tokens = _chat_completion_reasoning_tokens(chunk)
-                if chunk_reasoning_tokens is not None:
-                    reasoning_tokens = chunk_reasoning_tokens
-
-                choices = chunk.get("choices")
-                if not isinstance(choices, list) or not choices:
-                    continue
-                choice = choices[0]
-                if not isinstance(choice, dict):
-                    raise BackendExecutionError(
-                        code="vllm_serve_response_parse_failure",
-                        status_code=502,
-                        message="vllm serve streaming chat completion choice was not an object",
-                    )
-                candidate_finish_reason = choice.get("finish_reason")
-                if isinstance(candidate_finish_reason, str):
-                    finish_reason = candidate_finish_reason
-                delta = choice.get("delta")
-                if not isinstance(delta, dict):
-                    continue
-                if request.tools and "tool_calls" in delta and delta["tool_calls"] is not None:
-                    self._append_tool_fragments(tool_fragments, delta["tool_calls"])
-                reasoning = delta.get("reasoning")
-                if isinstance(reasoning, str) and reasoning:
-                    reasoning_parts.append(reasoning)
-                    if not emit(EngineStreamEvent("reasoning_text.delta", reasoning)):
-                        cancellation.cancel()
-                        break
-                content = delta.get("content")
-                if isinstance(content, str) and content:
-                    text_parts.append(content)
-                    output_delta = content
-                    if not text_started:
-                        output_delta = output_delta.lstrip()
-                        if output_delta:
-                            text_started = True
-                    if not text_started:
-                        continue
-                    stripped_delta = output_delta.rstrip()
-                    trailing_whitespace = output_delta[len(stripped_delta) :]
-                    if not stripped_delta:
-                        pending_text_whitespace += output_delta
-                        continue
-                    output_delta = pending_text_whitespace + stripped_delta
-                    pending_text_whitespace = trailing_whitespace
-                    if not emit(EngineStreamEvent("output_text.delta", output_delta)):
-                        cancellation.cancel()
-                        break
-        except Exception as exc:
-            if not cancellation.cancelled:
-                if isinstance(exc, BackendExecutionError):
-                    raise
-                if isinstance(exc, (TimeoutError, socket.timeout)):
-                    raise BackendExecutionError(
-                        code="vllm_serve_timeout",
-                        status_code=504,
-                        message="vllm serve streaming chat completion timed out",
-                    ) from exc
-                raise BackendExecutionError(
-                    code="vllm_serve_connection_error",
-                    status_code=502,
-                    message="vllm serve streaming chat completion connection failed",
-                ) from exc
-        finally:
-            cancellation.clear_callback(cancel_response)
-            try:
-                response.close()
-            except Exception:
-                LOGGER.warning("Failed to close the vllm serve streaming response.", exc_info=True)
-            connection.close()
-
-        if cancellation.cancelled:
-            finish_reason = "cancelled"
-        elif not saw_done or finish_reason is None:
-            raise BackendExecutionError(
-                code="vllm_serve_response_parse_failure",
-                status_code=502,
-                message="vllm serve streaming chat completion ended before its final event",
-            )
-
-        wall_s = max(0.0, time.perf_counter() - started)
-        tokens_per_second = None
-        if output_tokens is not None and wall_s > 0.0:
-            tokens_per_second = output_tokens / wall_s
-        text = "".join(text_parts).strip()
-        reasoning_text = "".join(reasoning_parts) or None
-        tool_calls = ()
-        if finish_reason == "tool_calls":
-            try:
-                tool_calls = tuple(
-                    ToolCall.model_validate(tool_fragments[index]) for index in sorted(tool_fragments)
-                )
-                if not tool_calls or len({call.id for call in tool_calls}) != len(tool_calls):
-                    raise ValueError("tool calls require unique ids")
-            except (ValidationError, ValueError) as exc:
-                raise BackendExecutionError(
-                    code="vllm_serve_response_parse_failure",
-                    status_code=502,
-                    message="vllm serve returned incomplete tool calls",
-                ) from exc
-        if (
-            not cancellation.cancelled
-            and not text_parts
-            and not tool_calls
-            and reasoning_text
-            and not (
-                _request_explicitly_enables_thinking(request)
-                and finish_reason == "length"
-            )
-        ):
-            raise BackendExecutionError(
-                code="vllm_serve_response_parse_failure",
-                status_code=502,
-                message="vllm serve chat completion message content was not text",
-            )
-        return EngineResult(
-            text=text,
-            reasoning_text=reasoning_text,
-            metadata={"upstream_response": metadata},
-            tool_calls=tool_calls,
-            metrics=ResponseMetrics(
-                backend_inference_wall_ms=wall_s * 1000.0,
-                engine_prompt_tokens=prompt_tokens,
-                engine_output_tokens=output_tokens,
-                engine_reasoning_tokens=reasoning_tokens,
-                engine_cached_prompt_tokens=cached_tokens,
-                engine_context_window=runtime.context_window,
-                engine_finish_reason=finish_reason,
-                engine_tokens_per_second=tokens_per_second,
-            ),
+        return stream_chat_completion(
+            request, emit, cancellation,
+            stream=self._open_stream(runtime, payload, cancellation),
+            backend="vllm_serve",
+            context_window=runtime.context_window,
+            extract_usage=self._extract_usage,
         )
-
-    @staticmethod
-    def _append_tool_fragments(
-        calls: dict[int, dict[str, object]], fragments: object
-    ) -> None:
-        try:
-            if not isinstance(fragments, list):
-                raise ValueError("tool fragments must be a list")
-            for fragment in fragments:
-                index = fragment["index"]
-                if type(index) is not int or index < 0:
-                    raise ValueError("tool index must be a nonnegative integer")
-                call = calls.setdefault(index, {"function": {"name": "", "arguments": ""}})
-                if fragment.get("id") is not None:
-                    call["id"] = fragment["id"]
-                if fragment.get("type") is not None:
-                    call["type"] = fragment["type"]
-                function = fragment.get("function")
-                if function is not None:
-                    for field in ("name", "arguments"):
-                        piece = function.get(field)
-                        if piece is not None:
-                            call["function"][field] += piece
-        except (AttributeError, KeyError, TypeError, ValueError) as exc:
-            raise BackendExecutionError(
-                code="vllm_serve_response_parse_failure",
-                status_code=502,
-                message="vllm serve returned an invalid tool call fragment",
-            ) from exc
 
     def _build_runtime(
         self,
@@ -766,103 +534,13 @@ class VllmServeEngine:
         runtime: VllmServeModelRuntime,
         payload: dict[str, object],
         cancellation: CancellationToken,
-    ) -> tuple[HTTPResponse, HTTPConnection, Callable[[], None]]:
-        data = json.dumps(payload, ensure_ascii=True).encode("utf-8")
-        parsed_url = urlsplit(runtime.base_url)
-        connection = HTTPConnection(
-            parsed_url.hostname,
-            parsed_url.port,
-            timeout=runtime.timeout_s,
+    ) -> ContextManager[HTTPResponse]:
+        return open_chat_stream(
+            runtime.base_url, payload, cancellation,
+            timeout_s=runtime.timeout_s,
+            headers=self._headers(runtime, accept="text/event-stream"),
+            map_http_error=self._map_http_error,
         )
-        cancel_connection: Callable[[], None] | None = None
-        opened = False
-        try:
-            connection.connect()
-            connection.auto_open = 0
-            upstream_socket = connection.sock
-            cancel_connection = lambda: self._abort_stream_socket(upstream_socket)
-            cancellation.set_callback(cancel_connection)
-            if cancellation.cancelled:
-                raise OSError("stream cancelled")
-            path = f"{parsed_url.path.rstrip('/')}/chat/completions"
-            connection.request(
-                "POST",
-                path,
-                body=data,
-                headers=self._headers(runtime, accept="text/event-stream"),
-            )
-            response = connection.getresponse()
-            if response.status >= 400:
-                status = response.status
-                upstream_message = self._upstream_error_message(
-                    response.read(_MAX_UPSTREAM_ERROR_BYTES + 1)
-                )
-                response.close()
-                raise self._map_http_status(status, upstream_message=upstream_message)
-            opened = True
-            return response, connection, cancel_connection
-        except (TimeoutError, socket.timeout) as exc:
-            raise BackendExecutionError(
-                code="vllm_serve_timeout",
-                status_code=504,
-                message="vllm serve streaming chat completion timed out",
-            ) from exc
-        except BackendExecutionError:
-            raise
-        except (HTTPException, OSError) as exc:
-            raise BackendExecutionError(
-                code="vllm_serve_connection_error",
-                status_code=502,
-                message="vllm serve streaming chat completion connection failed",
-            ) from exc
-        finally:
-            if not opened:
-                if cancel_connection is not None:
-                    cancellation.clear_callback(cancel_connection)
-                connection.close()
-
-    @staticmethod
-    def _iter_sse_data(response):
-        data_lines: list[str] = []
-        for raw_line in response:
-            try:
-                line = raw_line.decode("utf-8").rstrip("\r\n")
-            except UnicodeDecodeError as exc:
-                raise BackendExecutionError(
-                    code="vllm_serve_response_parse_failure",
-                    status_code=502,
-                    message="vllm serve streaming chat completion returned invalid UTF-8",
-                ) from exc
-            if line == "":
-                if data_lines:
-                    yield "\n".join(data_lines)
-                    data_lines.clear()
-                continue
-            if line.startswith("data:"):
-                data_lines.append(line[5:].lstrip())
-        if data_lines:
-            yield "\n".join(data_lines)
-
-    @staticmethod
-    def _abort_stream_socket(upstream_socket: socket.socket | None) -> None:
-        if upstream_socket is None:
-            LOGGER.warning("Cannot abort vllm serve stream: connection has no active socket.")
-        else:
-            try:
-                upstream_socket.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                LOGGER.warning("Failed to shut down the vllm serve stream socket.", exc_info=True)
-
-    @staticmethod
-    def _merge_stream_metadata(
-        metadata: dict[str, object],
-        chunk: dict[str, object],
-    ) -> None:
-        chunk_metadata = _chat_completion_metadata(chunk)
-        choices = chunk_metadata.pop("choices", None)
-        metadata.update(chunk_metadata)
-        if isinstance(choices, list) and choices:
-            metadata["choices"] = choices
 
     def _headers(
         self,

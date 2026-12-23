@@ -319,23 +319,11 @@ If provider-specific options are needed later, they should be introduced as expl
 
 ## Streaming
 
-The current service-side SSE path is not true backend-native streaming for every runtime.
-
-V1 remote backend should not try to solve streaming unless that is the explicit task.
-
-Acceptable V1 behavior:
-
-- `stream: false` returns one JSON response
-- `stream: true` keeps the current service-side SSE envelope after completion
-
-Future work can add true upstream token streaming behind the scheduler/runtime boundary.
-
-That should be a separate design because it affects:
-
-- scheduler completion semantics
-- cost settlement timing
-- cancellation behavior
-- subprocess transport if runtime isolation is later introduced
+`openai_remote` now streams Chat Completions through the scheduler.
+See [OpenAI-compatible streaming](../README.md#openai-compatible-streaming)
+for the wire format and cancellation behavior. A disconnected stream can
+leave the pool without final token counts. Cost settlement must account
+for requests that reached the provider even when usage is missing.
 
 ## Cost Control
 
@@ -605,7 +593,6 @@ Suggested phased implementation:
 7. Map upstream usage into existing metrics where possible.
 8. Add JSONL cost ledger reservations, settlements, failed-after-submit handling, and stale reservation handling.
 9. Surface cost/admin fields only when there is a concrete UI/API consumer.
-10. Consider true upstream streaming as a separate phase.
 
 ## Open Questions
 

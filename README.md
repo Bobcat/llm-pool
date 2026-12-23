@@ -239,28 +239,25 @@ when vLLM does not report it.
 `response.completed.finish_reason` matches `metrics.engine_finish_reason`. Concatenated
 `response.output_text.delta` values equal `response.completed.output_text`.
 
-`vllm_serve` provides live backend-native streaming. By default the pool forwards each delta
-as vLLM generates it. With `stream_batch_ms`, the first delta of each kind still goes out
-immediately. Later adjacent deltas of the same kind can share a buffer of up to
-256 characters. A single delta of 256 characters or more goes out immediately.
-The wait starts when the pool picks up a delta. The pool flushes before changing
-kind or sending the final events. Closing the client response closes the upstream vLLM stream,
-releases the runtime slot, and charges fairness only for the time used before cancellation.
-A request cancelled while it is still queued is removed without a fairness charge. Other
-backends still use the service-side path, which divides the completed response into SSE deltas.
-Cancellation applies only to `stream: true` requests on `vllm_serve` models; for other
-requests, closing the connection does not stop the work.
+`vllm_serve` and `openai_remote` forward text and reasoning as the backend
+generates them. Other backends split a completed response into SSE events.
 
-For a native `vllm_serve` stream, admission errors remain HTTP errors. After admission, the
-pool returns HTTP 200 and `response.created`. Later failures, including upstream rejections,
-timeouts, and a model that starts unloading while the request is queued, produce
-`response.failed` instead of `response.completed`. Clients must inspect the terminal SSE event,
-not only the HTTP status. Streaming upstream metadata uses vLLM's
-`metadata.upstream_response.object: "chat.completion.chunk"` value.
+With `stream_batch_ms`, the first delta of each kind goes out immediately.
+Later adjacent deltas of the same kind can share a buffer of up to 256
+characters. A single delta of 256 characters or more goes out immediately.
+The wait starts when the pool picks up a delta. The pool flushes before
+changing kind or sending the final events.
 
-A disconnected client cannot receive a final event. Clients can treat a stream without
-`response.completed` as cancelled. The pool records `cancelled` as the finish reason and keeps
-the latest usage reported by vLLM before the disconnect.
+For both live backends, admission errors return an HTTP error. After admission,
+the pool sends HTTP 200 and `response.created`. Check the terminal event.
+A provider rejection, a timeout or a truncated stream produces
+`response.failed`. Only `response.completed` carries assembled tool calls.
+
+Closing a live stream cancels the queued request or closes the active upstream
+chat connection. The scheduler releases the slot when the worker exits. A
+queued cancellation incurs no fairness charge. For a running request the
+pool records `cancelled` and keeps any usage received before cancellation.
+A remote provider may still bill for submitted work.
 
 ## Request Fields
 
@@ -278,7 +275,7 @@ the latest usage reported by vLLM before the disconnect.
 | `fairness_key` | `string \| null` | no | `null` | Stable client or work-category name. It is trimmed and limited to 128 characters. Requests without a key share one queue. |
 | `prompt_cache_key` | `string \| null` | no | `null` | Stable conversation or task key used as a remote prompt-cache hint. It is forwarded only when the selected remote model opts in. It does not replace `messages`. |
 | `stream` | `boolean` | no | `false` | `false` returns one JSON response; `true` returns SSE events. |
-| `stream_batch_ms` | `int` | no | `0` | Buffer adjacent native SSE deltas for up to 100 ms. Set a value from `1` to `100` to opt in on `vllm_serve`. Nonzero requires `stream: true`. |
+| `stream_batch_ms` | `int` | no | `0` | Buffer adjacent native SSE deltas for up to 100 ms. Set a value from `1` to `100` to opt in on `vllm_serve` or `openai_remote`. Nonzero requires `stream: true`. |
 | `thinking` | `"default" \| "enabled" \| "disabled"` | no | `"default"` | Request-level thinking override. Accepted values are advertised per model in `capabilities.thinking_modes`. |
 | `reasoning_effort` | `string \| null` | no | `null` | Provider-defined thinking level. Accepted values are advertised in `capabilities.reasoning_efforts`; a non-`none` effort enables thinking. |
 | `thinking_token_budget` | `int \| null` | no | `null` | Upper bound for thinking tokens. Supported only when `capabilities.thinking_token_budget` is present; it must be less than `decoding.max_tokens`. |
@@ -1097,6 +1094,24 @@ Notes:
 - `remote_thinking` controls provider-specific thinking behavior when the selected backend supports it
 - `remote_prompt_cache_key_enabled` opts a model into forwarding request-level `prompt_cache_key` values
 - remote calls may incur provider costs; this repo currently provides a request-level allow gate, not a full cost ledger
+
+### OpenAI-compatible streaming
+
+With `stream: true`, `openai_remote` sends `stream_options.include_usage: true`
+to the configured Chat Completions endpoint. The provider must support SSE.
+The pool forwards `delta.content` and `delta.reasoning_content` separately.
+It assembles tool fragments by index and requires a finish reason and
+`[DONE]` before completing the response. Usage can arrive in the last
+choice or in a separate chunk with empty `choices`. Missing counts stay unset.
+
+Use a direct HTTPS endpoint. The streaming connection verifies TLS and
+does not follow redirects. If the endpoint requires an environment proxy,
+streaming fails with `upstream_proxy_unsupported`. The pool never resubmits
+a failed stream as a JSON request. `stream: false` keeps the JSON path.
+
+`remote_timeout_s` limits idle socket waits. Cancellation can interrupt
+the wait for response headers or the next chunk. An in-progress connection
+setup or file extraction request can take until its timeout to return.
 
 ### Anthropic Messages API
 

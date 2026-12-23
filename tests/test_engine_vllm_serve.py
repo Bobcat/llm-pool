@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 import importlib.util
 from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer
@@ -22,6 +23,7 @@ if HAS_PYDANTIC:
     from app.config import EngineSettings
     from app.config import ModelSettings
     import app.engine.vllm_serve as vllm_serve_module
+    from app.engine.chat_stream import _abort_stream_socket
     from app.engine.scheduler import CancellationToken
     from app.schemas import AudioContent
     from app.schemas import AudioUrlSpec
@@ -126,14 +128,17 @@ class VllmServeEngineTests(unittest.TestCase):
 
     @staticmethod
     def _fake_open_stream(upstream, captured: dict[str, object] | None = None):
-        connection = mock.Mock()
-
+        @contextmanager
         def open_stream(_runtime, payload, cancellation):
             if captured is not None:
                 captured["payload"] = payload
             cancel = upstream.close
             cancellation.set_callback(cancel)
-            return upstream, connection, cancel
+            try:
+                yield upstream
+            finally:
+                cancellation.clear_callback(cancel)
+                upstream.close()
 
         return open_stream
 
@@ -144,13 +149,13 @@ class VllmServeEngineTests(unittest.TestCase):
             f"shutdown:{how}"
         )
 
-        vllm_serve_module.VllmServeEngine._abort_stream_socket(upstream_socket)
+        _abort_stream_socket(upstream_socket)
 
         self.assertEqual(operations, [f"shutdown:{socket.SHUT_RDWR}"])
 
     def test_stream_abort_logs_when_connection_has_no_socket(self) -> None:
         with self.assertLogs("llm_pool.engine", level="WARNING") as logs:
-            vllm_serve_module.VllmServeEngine._abort_stream_socket(None)
+            _abort_stream_socket(None)
 
         self.assertIn("connection has no active socket", "\n".join(logs.output))
 

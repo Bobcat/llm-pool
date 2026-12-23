@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import importlib.util
+from io import BytesIO
 import json
 import os
 import sys
@@ -187,13 +188,20 @@ class ApiTests(unittest.TestCase):
             {"role": "user", "content": "Ready?"},
             {"role": "assistant", "content": "Yes.", "reasoning_content": "Acknowledge the user."},
         ]
+        def stream(*choices):
+            chunks = (json.dumps({"choices": [choice]}) for choice in choices)
+            return BytesIO(("".join(f"data: {chunk}\n\n" for chunk in chunks) + "data: [DONE]\n\n").encode())
+
         with (
             mock.patch.dict(os.environ, {"TOOL_TEST_KEY": "fake"}),
-            mock.patch.object(OpenAIRemoteEngine, "_post_json", side_effect=[
-                {"choices": [{"finish_reason": "tool_calls", "message": {
-                    "content": None, "tool_calls": [call], "reasoning_content": "Read the test value.",
-                }}]},
-                {"choices": [{"finish_reason": "stop", "message": {"content": "Tulip"}}]},
+            mock.patch.object(OpenAIRemoteEngine, "_open_stream", side_effect=[
+                stream(
+                    {"delta": {"reasoning_content": "Read the "}},
+                    {"delta": {"reasoning_content": "test value."}},
+                    {"delta": {"tool_calls": [{**call, "index": 0}]}, "finish_reason": "tool_calls"},
+                ),
+                stream({"delta": {"content": "Tulip"}, "finish_reason": "stop"}),
+                BytesIO(b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'),
             ]) as upstream,
             self._create_client(settings) as client,
         ):
@@ -203,6 +211,11 @@ class ApiTests(unittest.TestCase):
             first = client.post("/v1/responses", json={**request, "messages": [*earlier_turn, user]})
             self.assertEqual(first.status_code, 200, first.text)
             terminal = json.loads(first.text.splitlines()[-2].removeprefix("data: "))
+            self.assertEqual(terminal["reasoning_text"], "Read the test value.")
+            self.assertEqual(first.text.count("event: response.reasoning_text.delta"), 2)
+            self.assertNotIn("event: response.output_text.delta", first.text)
+            self.assertTrue(upstream.call_args.args[1]["stream"])
+            self.assertEqual(upstream.call_args.args[1]["stream_options"], {"include_usage": True})
             self.assertEqual(terminal["tool_calls"], [call])
             self.assertEqual(upstream.call_args.args[1]["tools"], [tool])
             self.assertEqual(upstream.call_args.args[1]["messages"], [
@@ -225,7 +238,18 @@ class ApiTests(unittest.TestCase):
             })
             self.assertEqual(rejected.status_code, 400, rejected.text)
             self.assertEqual(rejected.json()["detail"]["code"], "context_limit_exceeded")
+            denied = client.post("/v1/responses", json={**request, "messages": [user], "allow_remote": False})
+            self.assertEqual(denied.status_code, 403)
+            self.assertEqual(denied.json()["detail"]["code"], "remote_execution_disallowed")
             self.assertEqual(upstream.call_count, 2)
+
+            broken = client.post("/v1/responses", json={**request, "messages": [user]})
+            self.assertEqual(broken.status_code, 200)
+            self.assertIn("event: response.output_text.delta", broken.text)
+            self.assertIn("event: response.failed", broken.text)
+            self.assertIn("upstream_response_parse_failure", broken.text)
+            self.assertNotIn("event: response.completed", broken.text)
+            self.assertEqual(upstream.call_count, 3)
 
     def test_ordered_system_message_validation_and_admission(self) -> None:
         user = {"role": "user", "content": "Hello"}

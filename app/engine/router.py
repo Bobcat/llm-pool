@@ -188,11 +188,20 @@ class ModelRouterEngine:
             if request.model not in self._configured_models:
                 raise UnknownModelError(request.model)
             state = self._model_states[request.model]
-            if state.resolved_backend != "vllm_serve":
+            if state.resolved_backend not in {"vllm_serve", "openai_remote"}:
                 return None
             executor = self._admit_request_locked(request)
+            remote = state.resolved_backend == "openai_remote"
+            if remote:
+                # All replicas share the same model settings. Estimate outside
+                # the router lock before handing the stream to the scheduler.
+                replica = self._loaded_replica_ids[request.model][0]
+                engine = self._model_engines[replica]
+                runtime = self._models[replica]
             state.inflight_requests += 1
         try:
+            if remote:
+                engine.check_stream_context(runtime, request)
             scheduled = executor.enqueue_stream(request)
         except Exception:
             self._release_inflight_request(request.model)
