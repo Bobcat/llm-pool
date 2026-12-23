@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer
 from io import BytesIO
 import json
+import signal
 import socket
 import sys
 import threading
@@ -93,30 +94,6 @@ class TimeoutStreamingResponse(FakeStreamingResponse):
         yield b'data: {"choices": [{"delta": {"content": "partial"}}]}\n'
         yield b"\n"
         raise socket.timeout("idle timeout")
-
-
-class FakeProcess:
-    def __init__(self) -> None:
-        self.return_code: int | None = None
-        self.terminated = False
-        self.killed = False
-
-    def poll(self) -> int | None:
-        return self.return_code
-
-    def terminate(self) -> None:
-        self.terminated = True
-        self.return_code = 0
-
-    def kill(self) -> None:
-        self.killed = True
-        self.return_code = -9
-
-    def wait(self, timeout: float | None = None) -> int:
-        del timeout
-        if self.return_code is None:
-            self.return_code = 0
-        return self.return_code
 
 
 @unittest.skipUnless(HAS_PYDANTIC, "pydantic not installed")
@@ -1360,7 +1337,8 @@ class VllmServeEngineTests(unittest.TestCase):
                 },
             ),
         )
-        process = FakeProcess()
+        process = mock.Mock(pid=4321)
+        process.poll.side_effect = [None, 0, 0]
         captured: dict[str, object] = {}
 
         def fake_popen(command, **kwargs):
@@ -1393,6 +1371,7 @@ class VllmServeEngineTests(unittest.TestCase):
         with (
             mock.patch.object(vllm_serve_module.subprocess, "Popen", side_effect=fake_popen),
             mock.patch.object(vllm_serve_module, "urlopen", side_effect=fake_urlopen),
+            mock.patch.object(vllm_serve_module.os, "killpg", side_effect=[None, ProcessLookupError]) as killpg,
         ):
             engine = vllm_serve_module.VllmServeEngine(settings)
             result = engine.complete(
@@ -1467,6 +1446,7 @@ class VllmServeEngineTests(unittest.TestCase):
         self.assertIn("--tool-call-parser", command)
         self.assertIn("--reasoning-parser", command)
         self.assertIn("--enable-auto-tool-choice", command)
+        self.assertTrue(captured["popen_kwargs"]["start_new_session"])
         popen_env = captured["popen_kwargs"]["env"]
         self.assertTrue(popen_env["PATH"].startswith("/opt/vllm/bin"))
         self.assertTrue(popen_env["LD_LIBRARY_PATH"].startswith("/cuda/lib"))
@@ -1526,8 +1506,35 @@ class VllmServeEngineTests(unittest.TestCase):
         self.assertEqual(result.metrics.engine_output_tokens, 3)
         self.assertEqual(result.metrics.engine_context_window, 20480)
         self.assertEqual(result.metrics.engine_cached_prompt_tokens, 7)
-        self.assertTrue(process.terminated)
-        self.assertFalse(process.killed)
+        self.assertEqual(killpg.call_args_list, [mock.call(process.pid, signal.SIGTERM), mock.call(process.pid, 0)])
+
+    def test_startup_failure_kills_remaining_workers_after_server_exit(self) -> None:
+        engine = self._engine()
+        settings = ModelSettings(
+            model_path=None,
+            backend="vllm_serve",
+            vllm_model="/models/failing",
+            vllm_serve_host="127.0.0.1",
+            vllm_serve_port=18090,
+            vllm_serve_stop_timeout_s=0.0,
+        )
+        process = mock.Mock(pid=4321)
+        process.poll.return_value = 1
+        with (
+            mock.patch.object(engine, "_start_process", return_value=process),
+            mock.patch.object(
+                vllm_serve_module.os, "killpg", side_effect=[None, None, None, ProcessLookupError]
+            ) as killpg,
+            self.assertRaisesRegex(RuntimeError, "vllm serve exited during startup with code 1"),
+        ):
+            engine._build_runtime("failing", settings)
+
+        self.assertEqual(killpg.call_args_list, [
+            mock.call(process.pid, signal.SIGTERM),
+            mock.call(process.pid, 0),
+            mock.call(process.pid, signal.SIGKILL),
+            mock.call(process.pid, 0),
+        ])
 
 
 if __name__ == "__main__":

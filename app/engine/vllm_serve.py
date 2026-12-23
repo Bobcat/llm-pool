@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from dataclasses import field
 from http.client import HTTPConnection
 from http.client import HTTPException
 from http.client import HTTPResponse
 import json
 import os
+import signal
 import socket
 import subprocess
 import time
@@ -57,16 +59,37 @@ class VllmServeModelRuntime:
     api_key: str | None
     stop_timeout_s: float
     context_window: int | None = None
+    _closed: bool = field(default=False, init=False)
 
     def close(self) -> None:
-        if self.process.poll() is not None:
+        if self._closed:
             return
-        self.process.terminate()
+        # A failed server can exit while its GPU workers are still running.
+        # The server PID is also the ID of its dedicated process group.
         try:
-            self.process.wait(timeout=self.stop_timeout_s)
-        except subprocess.TimeoutExpired:
-            self.process.kill()
-            self.process.wait(timeout=5.0)
+            os.killpg(self.process.pid, signal.SIGTERM)
+            if not self._wait_for_group_exit(self.stop_timeout_s):
+                os.killpg(self.process.pid, signal.SIGKILL)
+                if not self._wait_for_group_exit(5.0):
+                    LOGGER.warning("vLLM serve process group %s remains after SIGKILL", self.process.pid)
+        except ProcessLookupError:
+            pass
+        finally:
+            self.process.poll()
+        self._closed = True
+
+    def _wait_for_group_exit(self, timeout_s: float) -> bool:
+        deadline = time.monotonic() + timeout_s
+        while True:
+            self.process.poll()
+            try:
+                os.killpg(self.process.pid, 0)
+            except ProcessLookupError:
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(0.1, remaining))
 
 
 class VllmServeEngine:
@@ -439,7 +462,10 @@ class VllmServeEngine:
         try:
             self._wait_until_ready(runtime, settings.vllm_serve_start_timeout_s)
         except Exception:
-            runtime.close()
+            try:
+                runtime.close()
+            except OSError:
+                LOGGER.exception("Failed to clean up vLLM serve for model '%s' after startup failure", model_name)
             raise
         return runtime
 
@@ -526,6 +552,7 @@ class VllmServeEngine:
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 text=True,
+                start_new_session=True,
             )
         except FileNotFoundError as exc:
             raise RuntimeError(f"vllm serve binary not found: {command[0]}") from exc
