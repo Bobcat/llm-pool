@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from app.config import DEFAULT_SETTINGS_PATH
 from app.config import load_settings
@@ -29,6 +30,28 @@ class ConfigTests(unittest.TestCase):
         )
         self.assertEqual(dict(model.sglang_serve_env)["MAX_JOBS"], "4")
         self.assertFalse(model.enabled)
+
+    def test_on_demand_tool_models_have_profiles_without_local_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(
+            os.environ, LLM_POOL_LOCAL_SETTINGS_PATH=str(Path(tmpdir) / "missing.json")
+        ):
+            settings = load_settings(DEFAULT_SETTINGS_PATH)
+
+        for name in (
+            "nemotron-3.5-lightning-30b-a3b-nvfp4-vllm-serve",
+            "muse-glimmer-30b-nvfp4-vllm-serve",
+            "inkling-2-mini-vllm-serve",
+            "qwen4-35b-a3b-nvfp4",
+        ):
+            with self.subTest(name=name):
+                model = settings.engine.models[name]
+                self.assertFalse(model.enabled)
+                self.assertEqual(model.backend, "vllm_serve")
+                self.assertTrue(model.vllm_model)
+                self.assertFalse(model.vllm_trust_remote_code)
+                self.assertIn("--enable-auto-tool-choice", model.vllm_serve_extra_args)
+                self.assertIn("--tool-call-parser", model.vllm_serve_extra_args)
+                self.assertNotIn("--max-num-seqs", model.vllm_serve_extra_args)
 
     def test_default_settings_leave_deepseek_disabled(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
