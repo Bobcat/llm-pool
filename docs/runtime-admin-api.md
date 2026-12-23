@@ -144,6 +144,9 @@ Request error codes include:
 - `file_input_unsupported`
 - `modality_unsupported`
 - `thinking_unsupported`
+- `recommended_decoding_unsupported`
+- `sampling_parameter_unsupported`
+- `min_p_unsupported`
 - `presence_penalty_unsupported`
 - `skip_special_tokens_unsupported`
 - `response_format_unsupported`
@@ -174,13 +177,18 @@ reported by vLLM Serve or the OpenAI-compatible provider. It is included in
 
 An explicit `decoding.presence_penalty` from -2 to 2 is forwarded for
 `vllm_serve` requests. Other backends return `400 presence_penalty_unsupported`.
-Omit the field to leave sampling unchanged.
+If omitted, the selected sampling profile can still supply this value.
 
 An explicit `decoding.skip_special_tokens` is forwarded for `vllm_serve`
 requests; `false` keeps special tokens in the output text, as a model that
 writes its structure in them needs (MinerU's table tokens). Other backends
 return `400 skip_special_tokens_unsupported`. Omit the field to keep vLLM's
 default, which drops them.
+
+The Muse Glimmer profile accepts `low`, `medium`, `high` and `xhigh` through
+`reasoning_effort`. The pool passes that value to the template as
+`reasoning_strength`. The template defaults to `high`. Nemotron 3.5 Lightning
+uses `thinking` to switch reasoning on or off and defaults to enabled.
 
 For Qwen 4 builds that implement the vLLM reasoning controls, configure
 `reasoning_efforts` with the verified subset of `none`, `low`, `high`, and
@@ -190,6 +198,54 @@ For Qwen 4 builds that implement the vLLM reasoning controls, configure
 `vllm_serve` requests. Other backends reject it with
 `400 response_format_unsupported`. Models advertise accepted formats through
 `capabilities.response_formats`.
+
+### Model-specific sampling
+
+Clients using `vllm_serve` or `openai_remote` can set
+`decoding.use_recommended` to `true` on `POST /v1/responses`. The same rules
+apply to streaming and non-streaming requests. Other backends reject this
+option with `400 recommended_decoding_unsupported`.
+
+A model definition can supply a base profile and overrides for individual
+reasoning levels. This example uses a lower temperature with thinking off.
+
+```json
+{
+  "reasoning_efforts": ["none", "low", "high"],
+  "reasoning_default": "high",
+  "recommended_decoding": {
+    "default": {"temperature": 1.0, "top_p": 0.95, "top_k": 20},
+    "off": {"temperature": 0.7, "top_p": 0.8, "presence_penalty": 1.5}
+  }
+}
+```
+
+With `reasoning_effort: "none"` and
+`decoding: {"use_recommended": true, "temperature": 0.0}`, the request
+sends temperature 0.0, top_p 0.8, top_k 20 and presence_penalty 1.5.
+
+1. Start with `recommended_decoding.default`.
+2. Apply `off` for disabled thinking, including `reasoning_effort: "none"`.
+   Otherwise apply the selected effort profile, if present.
+3. Apply explicit sampling values from the request. Zero is an explicit value
+   where the parameter allows it.
+
+The pool omits unspecified sampling fields so the upstream server can use its
+own defaults. This also applies to models without a profile. Omit
+`use_recommended` or set it to `false` to keep the pool's usual
+`engine.decoding` defaults. Output limits, stop strings and thinking budgets
+are independent of these profiles.
+
+Both backends support `temperature` and `top_p`. The vLLM Serve profile also
+accepts `top_k`, `min_p` (0 to 1), `presence_penalty` and a positive
+`repetition_penalty`. An explicit `min_p` is supported on vLLM Serve with
+either setting. The adapter forwards `repetition_penalty` only with
+`use_recommended: true`.
+
+For an OpenAI-compatible provider that accepts only fixed sampling values,
+set `remote_fixed_sampling: true` and configure the permitted values in
+`recommended_decoding`. In either mode, the pool omits sampling values that
+differ from the provider's fixed values.
 
 ## TranslateGemma Request Notes
 
@@ -340,8 +396,9 @@ Notes:
 - `capabilities.modalities` lists the accepted input modalities: `text`, `image`, and `audio`; a model may advertise any configured combination, with `text` added by default
 - `capabilities.file_inputs` reports whether the model accepts `file` content items; this is currently limited to `openai_remote` models with `remote_file_mode` configured
 - `capabilities.multi_turn` reports whether the model accepts a multi-turn `messages` array on `POST /v1/responses`; this is `true` for `llama_server`, `openai_remote`, `trtllm_serve`, `sglang_serve`, `vllm`, and `vllm_serve` models and for supported text-only `llama_cpp` chat prompt formats (`generic`, `mistral_template`, `qwen3_template`, `gemma4_template`), but remains `false` for `llama_cpp` `translategemma_template`
-- `capabilities.thinking_modes` lists accepted values for request-level `thinking`; models without a safe per-request control report only `["default"]`, while supported vLLM Gemma4/Qwen3, `vllm_serve` Gemma4, TensorRT-LLM Gemma4, SGLang Gemma4, `llama_cpp` Gemma4, ExLlamaV3 Gemma4/Qwen3, CT2 Qwen3, and configured remote models report `["default", "enabled", "disabled"]`
+- `capabilities.thinking_modes` lists accepted values for request-level `thinking`; models without a safe per-request control report only `["default"]`, while supported vLLM Gemma4/Qwen3, `vllm_serve` Gemma4 and Nemotron 3.5 Lightning, TensorRT-LLM Gemma4, SGLang Gemma4, `llama_cpp` Gemma4, ExLlamaV3 Gemma4/Qwen3, CT2 Qwen3, and configured remote models report `["default", "enabled", "disabled"]`
 - `capabilities.reasoning_efforts` lists provider-defined values accepted by `reasoning_effort`; an empty list means the model has no such control
+- `capabilities.reasoning_default` gives the suggested initial selection. Configure `reasoning_default` with a value from `reasoning_efforts`. For an on/off control the pool derives the selection from the configured thinking switch. The value is `null` when no default is available. Clients send the selected value explicitly.
 - `capabilities.thinking_token_budget` is `null` when unsupported, otherwise it contains the inclusive `{ "minimum", "maximum" }` range; a request must still leave at least one output token after the budget
 - `capabilities.response_formats` is `["text", "json_schema"]` for `vllm_serve`; `trtllm_serve`, `sglang_serve`, and other backends report `["text"]`
 - `load_constraints` describes backend-specific live-load fields for UI controls

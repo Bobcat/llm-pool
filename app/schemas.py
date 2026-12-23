@@ -14,7 +14,7 @@ from pydantic import Field
 from pydantic import field_validator
 from pydantic import model_validator
 
-from app.config import ModelDisplay
+from app.config import ModelDisplay, SamplingParams
 from app.limits import MAX_OUTPUT_TOKENS
 
 
@@ -22,16 +22,21 @@ class ModalityUnsupportedError(ValueError):
     """Raised when image content is passed to a text-only path."""
 
 
-class DecodingParams(BaseModel):
+class DecodingParams(SamplingParams):
+    use_recommended: bool = Field(default=False, strict=True)
     beam_size: int | None = Field(default=None, ge=1, le=16)
-    top_k: int | None = Field(default=None, ge=1, le=200)
-    top_p: float | None = Field(default=None, gt=0.0, le=1.0)
-    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
-    presence_penalty: float | None = Field(default=None, ge=-2.0, le=2.0)
     skip_special_tokens: bool | None = None
-    repetition_penalty: float | None = Field(default=None, ge=0.0, le=4.0)
     max_tokens: int | None = Field(default=None, ge=1, le=MAX_OUTPUT_TOKENS)
     stop: list[str] | None = None
+
+    @model_validator(mode="after")
+    def _validate_recommended_sampling(self) -> DecodingParams:
+        if self.use_recommended and self.repetition_penalty == 0:
+            raise ValueError("repetition_penalty must be positive for recommended decoding")
+        return self
+
+    def sampling_overrides(self) -> dict[str, float | int]:
+        return self.model_dump(include=set(SamplingParams.model_fields), exclude_none=True)
 
 
 class TextContent(BaseModel):
@@ -404,6 +409,7 @@ class ModelCapabilities(BaseModel):
     tool_calling: bool = False
     thinking_modes: list[ThinkingMode] = Field(default_factory=lambda: ["default"])
     reasoning_efforts: list[str] = Field(default_factory=list)
+    reasoning_default: str | None = None
     thinking_token_budget: ThinkingTokenBudgetCapability | None = None
     response_formats: list[ResponseFormatName] = Field(default_factory=lambda: ["text"])
 

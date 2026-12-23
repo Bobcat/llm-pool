@@ -33,6 +33,7 @@ from .common import _chat_completion_finish_reason
 from .common import _chat_completion_metadata
 from .common import _chat_completion_reasoning_tokens
 from .common import _check_remote_context_limit
+from .common import _chat_sampling
 from .common import _exception_message
 from .common import _resolve_request_remote_thinking
 from .scheduler import CancellationToken, EngineStreamEvent
@@ -279,14 +280,10 @@ class OpenAIRemoteEngine:
             "messages": messages,
             "max_tokens": decoding.max_tokens,
         }
-        if self._include_temperature(
-            remote_model=runtime.remote_model,
-            remote_thinking=remote_thinking,
-            temperature=decoding.temperature,
-        ):
-            payload["temperature"] = decoding.temperature
-        if self._include_top_p(remote_model=runtime.remote_model, top_p=decoding.top_p):
-            payload["top_p"] = decoding.top_p
+        payload.update(_chat_sampling(
+            request, runtime.config, None if remote_thinking is None else remote_thinking == "enabled",
+            {"temperature": decoding.temperature, "top_p": decoding.top_p},
+        ))
         if decoding.stop:
             payload["stop"] = decoding.stop
         if request.tools:
@@ -301,25 +298,6 @@ class OpenAIRemoteEngine:
         ):
             payload["prompt_cache_key"] = request.prompt_cache_key
         return payload
-
-    @staticmethod
-    def _include_temperature(
-        *,
-        remote_model: str,
-        remote_thinking: str | None,
-        temperature: float,
-    ) -> bool:
-        if not remote_model.strip().lower().startswith("kimi-"):
-            return True
-        if remote_thinking == "disabled":
-            return temperature == 0.6
-        return temperature == 1.0
-
-    @staticmethod
-    def _include_top_p(*, remote_model: str, top_p: float) -> bool:
-        if not remote_model.strip().lower().startswith("kimi-"):
-            return True
-        return top_p == 0.95
 
     @staticmethod
     def _message_content(

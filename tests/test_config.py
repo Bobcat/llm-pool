@@ -53,6 +53,26 @@ class ConfigTests(unittest.TestCase):
                 self.assertIn("--tool-call-parser", model.vllm_serve_extra_args)
                 self.assertNotIn("--max-num-seqs", model.vllm_serve_extra_args)
 
+    def test_validate_recommended_decoding_and_reasoning_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "settings.json"
+            for fields in (
+                {"reasoning_default": "not-listed"},
+                {"remote_fixed_sampling": True},
+                {"recommended_decoding": {"high": {"top_k": 10}}},
+                {"recommended_decoding": {"default": {"max_tokens": 4000}}},
+                {"recommended_decoding": {"default": {"top_k": True}}},
+                {"recommended_decoding": {"off": {"min_p": 1.1}}},
+                {"recommended_decoding": {"default": {"repetition_penalty": 0}}},
+                {"recommended_decoding": {"default": {"temperature": None}}},
+                {"backend": "openai_remote", "recommended_decoding": {"default": {"top_k": 10}}},
+                {"backend": "ct2", "recommended_decoding": {"default": {"temperature": 1}}},
+            ):
+                model = {"model_path": "/model", "backend": "vllm_serve", "reasoning_efforts": ["none", "low"], **fields}
+                path.write_text(json.dumps({"engine": {"models": {"chat": model}}}))
+                with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, "engine.models.chat"):
+                    load_settings(path)
+
     def test_default_settings_leave_deepseek_disabled(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             previous_local_env = os.environ.get("LLM_POOL_LOCAL_SETTINGS_PATH")
