@@ -3,18 +3,19 @@ from __future__ import annotations
 import base64
 import binascii
 from dataclasses import dataclass
+from http.client import HTTPResponse
 import json
 import os
 import socket
 import time
+from typing import Callable, ContextManager
 import uuid
 from urllib.error import HTTPError
 from urllib.error import URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
+from urllib.request import getproxies, proxy_bypass
 from urllib.request import Request
 from urllib.request import urlopen
-
-from pydantic import TypeAdapter, ValidationError
 
 from app.config import AppSettings
 from app.config import ModelSettings
@@ -23,8 +24,8 @@ from app.schemas import EngineResult
 from app.schemas import FileContent
 from app.schemas import ResponseMetrics
 from app.schemas import ResponseRequest
-from app.schemas import ToolCall
 
+from .chat_stream import open_chat_stream, stream_chat_completion
 from .common import BackendExecutionError
 from .common import LOGGER
 from .common import ResolvedDecoding
@@ -34,13 +35,13 @@ from .common import _chat_completion_reasoning_tokens
 from .common import _check_remote_context_limit
 from .common import _exception_message
 from .common import _resolve_request_remote_thinking
+from .scheduler import CancellationToken, EngineStreamEvent
 
 
 _REMOTE_API_KIND = "chat_completions"
 _REMOTE_HEALTH_CHECK = "config_only"
 _REMOTE_THINKING_VALUES = {"enabled", "disabled"}
 _REMOTE_FILE_MODES = {"chat_completions_inline", "files_extract"}
-_TOOL_CALLS = TypeAdapter(tuple[ToolCall, ...])
 
 
 @dataclass(frozen=True)
@@ -78,40 +79,87 @@ class OpenAIRemoteEngine:
                 raise ValueError(details)
             raise ValueError("no enabled remote models could be loaded")
 
-    def complete(self, request: ResponseRequest) -> EngineResult:
-        runtime = self._models.get(request.model)
-        if runtime is None:
-            raise ValueError(f"unknown model: {request.model!r}")
-
+    def _checked_payload(
+        self,
+        runtime: OpenAIRemoteModelRuntime,
+        request: ResponseRequest,
+        extracted: list[str] | None = None,
+    ) -> dict[str, object]:
         decoding = self._resolve_decoding(request.decoding)
-        self._log_unsupported_decoding(request)
-        extracted_file_contents = self._extract_file_contents(runtime, request)
         payload = self._chat_completions_payload(
-            runtime=runtime,
-            request=request,
-            decoding=decoding,
-            extracted_file_contents=extracted_file_contents,
+            runtime=runtime, request=request, decoding=decoding, extracted_file_contents=extracted,
         )
         _check_remote_context_limit(
             payload,
             limit_tokens=runtime.config.context_limit_tokens,
             max_output_tokens=decoding.max_tokens,
         )
+        return payload
 
+    def check_stream_context(self, runtime: OpenAIRemoteModelRuntime, request: ResponseRequest) -> None:
+        # Keep local context rejections as HTTP 400. File extraction runs only
+        # on an admitted worker, which checks the resulting text again.
+        if runtime.config.context_limit_tokens is not None:
+            self._checked_payload(runtime, request)
+
+    def _prepare_chat(
+        self, request: ResponseRequest, cancellation: CancellationToken | None = None,
+    ) -> tuple[OpenAIRemoteModelRuntime, dict[str, object]]:
+        runtime = self._models.get(request.model)
+        if runtime is None:
+            raise ValueError(f"unknown model: {request.model!r}")
+        self._log_unsupported_decoding(request)
+        extracted = self._extract_file_contents(runtime, request, cancellation)
+        return runtime, self._checked_payload(runtime, request, extracted)
+
+    def stream(
+        self,
+        request: ResponseRequest,
+        emit: Callable[[EngineStreamEvent], bool],
+        cancellation: CancellationToken,
+    ) -> EngineResult:
+        runtime, payload = self._prepare_chat(request, cancellation)
+        payload["stream"] = True
+        payload["stream_options"] = {"include_usage": True}
+        return stream_chat_completion(
+            request, emit, cancellation,
+            stream=self._open_stream(runtime, payload, cancellation),
+            backend="openai_remote",
+            context_window=runtime.config.context_limit_tokens,
+            extract_usage=self._extract_usage,
+        )
+
+    def _open_stream(
+        self, runtime: OpenAIRemoteModelRuntime, payload: dict[str, object], cancellation: CancellationToken,
+    ) -> ContextManager[HTTPResponse]:
+        url = urlsplit(runtime.base_url)
+        # http.client connects directly. Never bypass an outbound proxy that
+        # urllib would use for this provider on the JSON path.
+        if getproxies().get(url.scheme) and not proxy_bypass(url.netloc):
+            raise BackendExecutionError(
+                code="upstream_proxy_unsupported", status_code=502,
+                message="Streaming through the configured provider proxy is unsupported",
+            )
+        return open_chat_stream(
+            runtime.base_url, payload, cancellation,
+            timeout_s=runtime.timeout_s,
+            headers={
+                "Accept": "text/event-stream",
+                "Authorization": f"Bearer {self._api_key(runtime)}",
+                "Content-Type": "application/json",
+            },
+            map_http_error=lambda error: self._map_http_status(error.code),
+        )
+
+    def complete(self, request: ResponseRequest) -> EngineResult:
+        runtime, payload = self._prepare_chat(request)
         started = time.perf_counter()
         response_payload = self._post_json(runtime, payload)
         wall_s = max(0.0, time.perf_counter() - started)
 
         message = self._extract_message(response_payload)
-        try:
-            calls = _TOOL_CALLS.validate_python(message.get("tool_calls") or []) if request.uses_tools else ()
-        except ValidationError as exc:
-            raise BackendExecutionError(
-                code="upstream_response_parse_failure", status_code=502,
-                message="upstream chat completion contained invalid tool calls",
-            ) from exc
         content = message.get("content")
-        if not isinstance(content, str) and not (calls and content is None):
+        if not isinstance(content, str):
             raise BackendExecutionError(
                 code="upstream_response_parse_failure", status_code=502,
                 message="upstream chat completion message content was not text",
@@ -125,8 +173,7 @@ class OpenAIRemoteEngine:
         if output_tokens is not None and wall_s > 0.0:
             tokens_per_second = output_tokens / wall_s
         return EngineResult(
-            text=(content or "").strip(),
-            tool_calls=calls,
+            text=content.strip(),
             reasoning_text=reasoning_text,
             metadata={"upstream_response": _chat_completion_metadata(response_payload)},
             metrics=ResponseMetrics(
@@ -294,6 +341,7 @@ class OpenAIRemoteEngine:
         self,
         runtime: OpenAIRemoteModelRuntime,
         request: ResponseRequest,
+        cancellation: CancellationToken | None = None,
     ) -> list[str]:
         file_items = self._request_file_items(request)
         if not file_items:
@@ -303,6 +351,8 @@ class OpenAIRemoteEngine:
 
         extracted: list[str] = []
         for item in file_items:
+            if cancellation is not None and cancellation.cancelled:
+                break
             filename = item.file.filename
             media_type, file_bytes = self._decode_file_data(
                 filename=filename,
@@ -315,7 +365,8 @@ class OpenAIRemoteEngine:
                 file_bytes=file_bytes,
             )
             try:
-                extracted.append(self._get_file_content(runtime, file_id))
+                if cancellation is None or not cancellation.cancelled:
+                    extracted.append(self._get_file_content(runtime, file_id))
             finally:
                 self._delete_file_best_effort(runtime, file_id)
         return extracted
@@ -604,8 +655,10 @@ class OpenAIRemoteEngine:
         return parsed
 
     def _map_http_error(self, exc: HTTPError) -> BackendExecutionError:
-        status = int(exc.code)
-        upstream_detail = self._http_error_detail(exc)
+        return self._map_http_status(int(exc.code), self._http_error_detail(exc))
+
+    @staticmethod
+    def _map_http_status(status: int, upstream_detail: str | None = None) -> BackendExecutionError:
         detail_suffix = f": {upstream_detail}" if upstream_detail else ""
         if status in {401, 403}:
             return BackendExecutionError(
@@ -713,6 +766,9 @@ class OpenAIRemoteEngine:
         cached_prompt_tokens = self._coerce_int(usage.get("cached_tokens"))
         if cached_prompt_tokens is None:
             cached_prompt_tokens = self._coerce_int(usage.get("prompt_cache_hit_tokens"))
+        details = usage.get("prompt_tokens_details")
+        if cached_prompt_tokens is None and isinstance(details, dict):
+            cached_prompt_tokens = self._coerce_int(details.get("cached_tokens"))
         total_tokens = self._coerce_int(usage.get("total_tokens"))
         if output_tokens is None and prompt_tokens is not None and total_tokens is not None:
             output_tokens = max(0, total_tokens - prompt_tokens)
