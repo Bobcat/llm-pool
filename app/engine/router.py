@@ -256,7 +256,34 @@ class ModelRouterEngine:
                 status_code=400,
                 message=f"model {request.model!r} does not support request-level thinking",
             )
+        max_tokens = request.decoding.max_tokens or self._settings.engine.decoding.max_tokens
+        if max_tokens > model_settings.max_output_tokens:
+            raise RequestAdmissionError(
+                code="max_tokens_out_of_range",
+                status_code=400,
+                message=f"decoding.max_tokens must be at most {model_settings.max_output_tokens} for model {request.model!r}",
+            )
         self._validate_reasoning_controls(request, model_settings)
+        if request.decoding.use_recommended and state.resolved_backend not in {"vllm_serve", "openai_remote"}:
+            raise RequestAdmissionError(
+                code="recommended_decoding_unsupported",
+                status_code=400,
+                message=f"model {request.model!r} does not support recommended decoding",
+            )
+        if request.decoding.min_p is not None and state.resolved_backend != "vllm_serve":
+            raise RequestAdmissionError(
+                code="min_p_unsupported",
+                status_code=400,
+                message=f"model {request.model!r} does not support min_p",
+            )
+        if request.decoding.use_recommended and state.resolved_backend == "openai_remote" and (
+            request.decoding.top_k is not None or request.decoding.repetition_penalty is not None
+        ):
+            raise RequestAdmissionError(
+                code="sampling_parameter_unsupported",
+                status_code=400,
+                message="recommended remote sampling supports only temperature and top_p",
+            )
         if request.decoding.presence_penalty is not None and state.resolved_backend != "vllm_serve":
             raise RequestAdmissionError(
                 code="presence_penalty_unsupported",
@@ -693,6 +720,15 @@ class ModelRouterEngine:
             vram_estimate_source,
         ) = self._vram_estimate_locked(model_name, model_settings)
         current_replica_count = self._current_replica_count_locked(model_name, model_settings)
+        thinking_modes = _model_thinking_modes(
+            state.resolved_backend, model_settings.prompt_format, model_settings.remote_thinking
+        )
+        reasoning_default = model_settings.reasoning_default
+        if not model_settings.reasoning_efforts and "enabled" in thinking_modes:
+            if model_settings.enable_thinking is not None:
+                reasoning_default = "enabled" if model_settings.enable_thinking else "disabled"
+            elif model_settings.remote_thinking in thinking_modes:
+                reasoning_default = model_settings.remote_thinking
         context_limit_tokens = model_settings.context_limit_tokens
         if state.resolved_backend == "vllm_serve":
             limits = [
@@ -749,12 +785,10 @@ class ModelRouterEngine:
                     state.resolved_backend,
                     model_settings.prompt_format,
                 ),
-                "thinking_modes": _model_thinking_modes(
-                    state.resolved_backend,
-                    model_settings.prompt_format,
-                    model_settings.remote_thinking,
-                ),
+                "thinking_modes": thinking_modes,
                 "reasoning_efforts": list(model_settings.reasoning_efforts),
+                "reasoning_default": reasoning_default,
+                "max_output_tokens": model_settings.max_output_tokens,
                 "thinking_token_budget": (
                     {"minimum": 1, "maximum": model_settings.thinking_token_budget_max}
                     if model_settings.thinking_token_budget_max is not None

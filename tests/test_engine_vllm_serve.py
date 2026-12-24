@@ -384,7 +384,8 @@ class VllmServeEngineTests(unittest.TestCase):
             {"role": "assistant", "content": "Hi"},
             {"role": "system", "content": "Current turn context"},
             {"role": "user", "content": "Search the web"},
-            {"role": "assistant", "content": "", "tool_calls": [call.model_dump() for call in result.tool_calls]},
+            {"role": "assistant", "content": "", "reasoning_content": "Check both.",
+             "tool_calls": [call.model_dump() for call in result.tool_calls]},
             {"role": "tool", "tool_call_id": "call_1", "content": "weather results"},
             {"role": "tool", "tool_call_id": "call_2", "content": "match results"},
         ]
@@ -392,6 +393,7 @@ class VllmServeEngineTests(unittest.TestCase):
             model="gemma4", instructions="Answer briefly.", messages=messages, stream=True,
         )
         payload = engine._chat_messages(continuation)
+        messages[4]["reasoning"] = messages[4].pop("reasoning_content")
         self.assertEqual(payload, [{"role": "system", "content": "Answer briefly."}, *messages])
 
     def test_stream_rejects_invalid_tool_fragments_and_duplicate_ids(self) -> None:
@@ -936,7 +938,7 @@ class VllmServeEngineTests(unittest.TestCase):
         request = ResponseRequest(model="gemma4", input="Hello")
 
         payload = engine._chat_completions_payload(
-            runtime=mock.Mock(remote_model="gemma-local"),
+            runtime=mock.Mock(remote_model="gemma-local", config=ModelSettings(model_path=None)),
             request=request,
             decoding=engine._resolve_decoding(request.decoding),
         )
@@ -1063,6 +1065,74 @@ class VllmServeEngineTests(unittest.TestCase):
         self.assertEqual((completed.text, streamed.text), ("ok", "ok"))
         self.assertEqual([body.get("stream", False) for body in bodies], [False, True])
         self.assertEqual([body["mm_processor_kwargs"] for body in bodies], [kwargs, kwargs])
+
+    def test_recommended_sampling_merges_per_request_without_leaking_defaults(self) -> None:
+        engine = self._engine()
+        runtime = engine._models["gemma4"]
+        runtime.config = ModelSettings(
+            model_path=None, enable_thinking=True, reasoning_default="high",
+            recommended_decoding={
+                "default": {"temperature": 1.0, "top_p": 0.95, "min_p": 0.0, "repetition_penalty": 1.0},
+                "off": {"temperature": 0.7, "top_p": 0.8, "presence_penalty": 1.5},
+                "high": {"temperature": 0.9},
+            },
+        )
+
+        def payload(*, recommended=True, overrides=None, **controls):
+            request = ResponseRequest(
+                model="gemma4", input="Hello", **controls,
+                decoding={"use_recommended": recommended, "max_tokens": 123, **(overrides or {})},
+            )
+            result = engine._chat_completions_payload(
+                runtime=runtime, request=request, decoding=engine._resolve_decoding(request.decoding),
+            )
+            self.assertEqual(result["max_tokens"], 123)
+            return {k: v for k, v in result.items() if k not in ("model", "messages", "max_tokens", "reasoning_effort")}
+
+        base = {"temperature": 1.0, "top_p": 0.95, "min_p": 0.0, "repetition_penalty": 1.0}
+        off = {**base, "temperature": 0.7, "top_p": 0.8, "presence_penalty": 1.5}
+        self.assertEqual(payload(thinking="disabled"), off)
+        self.assertEqual(payload(reasoning_effort="none"), off)
+        explicit = {"temperature": 0.0, "presence_penalty": 0.0, "min_p": 0.1, "top_k": 9, "repetition_penalty": 1.1}
+        self.assertEqual(payload(reasoning_effort="none", overrides=explicit), {**off, **explicit})
+        self.assertEqual(payload(reasoning_effort="low"), base)
+        self.assertEqual(payload(), {**base, "temperature": 0.9})
+        self.assertEqual(payload(recommended=False), {"top_k": 1, "top_p": 1.0, "temperature": 0.1})
+        runtime.config = ModelSettings(model_path=None)
+        self.assertEqual(payload(), {})
+        self.assertEqual(payload(overrides={"top_p": 0.5}), {"top_p": 0.5})
+
+    def test_muse_and_nemotron_use_their_native_template_controls(self) -> None:
+        from app.config import DEFAULT_SETTINGS_PATH, load_settings
+        from app.engine.common import _model_thinking_modes
+
+        engine = self._engine()
+        profiles = load_settings(DEFAULT_SETTINGS_PATH).engine.models
+
+        def payload(name, **options):
+            request = ResponseRequest(model=name, input="Hello", **options)
+            result = engine._chat_completions_payload(
+                runtime=mock.Mock(remote_model=name, config=profiles[name]),
+                request=request,
+                decoding=engine._resolve_decoding(request.decoding),
+            )
+            self.assertNotIn("reasoning_effort", result)
+            return result.get("chat_template_kwargs")
+
+        muse = "muse-glimmer-30b-nvfp4-vllm-serve"
+        nemotron = "nemotron-3.5-lightning-30b-a3b-nvfp4-vllm-serve"
+        self.assertEqual(_model_thinking_modes("vllm_serve", profiles[muse].prompt_format), ["default"])
+        self.assertEqual(profiles[muse].reasoning_efforts, ("low", "medium", "high", "xhigh"))
+        self.assertIsNone(payload(muse))
+        for effort in profiles[muse].reasoning_efforts:
+            self.assertEqual(payload(muse, reasoning_effort=effort), {"reasoning_strength": effort})
+
+        self.assertEqual(_model_thinking_modes("vllm_serve", profiles[nemotron].prompt_format),
+                         ["default", "enabled", "disabled"])
+        self.assertEqual(profiles[nemotron].reasoning_efforts, ())
+        self.assertEqual(payload(nemotron), {"enable_thinking": True})
+        self.assertEqual(payload(nemotron, thinking="enabled"), {"enable_thinking": True})
+        self.assertEqual(payload(nemotron, thinking="disabled"), {"enable_thinking": False})
 
     def test_qwen_reasoning_effort_and_presence_penalty_are_opt_in(self) -> None:
         engine = vllm_serve_module.VllmServeEngine.__new__(

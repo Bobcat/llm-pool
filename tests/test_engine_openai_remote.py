@@ -242,6 +242,28 @@ class OpenAIRemoteEngineTests(unittest.TestCase):
         self.assertEqual(result.reasoning_text, "17 times 23 is 391.")
         self.assertEqual(result.metrics.engine_reasoning_tokens, 6)
 
+    def test_recommended_remote_sampling_leaves_missing_fields_to_provider(self) -> None:
+        engine = openai_remote_module.OpenAIRemoteEngine.__new__(openai_remote_module.OpenAIRemoteEngine)
+        engine.decoding_defaults = DecodingDefaults(temperature=0.6, top_p=0.95)
+        runtime = mock.Mock(
+            remote_model="chat",
+            config=ModelSettings(model_path=None, remote_thinking="disabled",
+                                 recommended_decoding={"off": {"temperature": 1.0}}),
+        )
+        for effort, decoding, expected in (
+            ("none", {"use_recommended": True}, {"temperature": 1.0}),
+            ("high", {"use_recommended": True}, {}),
+            ("high", {"use_recommended": True, "top_p": 0.98}, {"top_p": 0.98}),
+            ("none", {"use_recommended": True, "temperature": 0.0}, {"temperature": 0.0}),
+            ("high", {}, {"temperature": 0.6, "top_p": 0.95}),
+        ):
+            with self.subTest(effort=effort, decoding=decoding):
+                request = ResponseRequest(model="chat", input="Hi", reasoning_effort=effort, decoding=decoding)
+                payload = engine._checked_payload(runtime, request)
+                self.assertEqual({k: payload[k] for k in ("top_p", "temperature", "top_k") if k in payload}, expected)
+                self.assertEqual(payload["thinking"]["type"], "disabled" if effort == "none" else "enabled")
+                self.assertEqual(payload["max_tokens"], 256)
+
     def test_reasoning_effort_controls_remote_thinking(self) -> None:
         engine = openai_remote_module.OpenAIRemoteEngine.__new__(
             openai_remote_module.OpenAIRemoteEngine
@@ -504,6 +526,23 @@ class OpenAIRemoteEngineTests(unittest.TestCase):
 
         self.assertEqual(payload["thinking"], {"type": "enabled"})
 
+    def test_fixed_sampling_follows_model_configuration_for_any_provider_name(self) -> None:
+        from app.config import load_settings
+
+        engine = openai_remote_module.OpenAIRemoteEngine.__new__(openai_remote_module.OpenAIRemoteEngine)
+        engine.decoding_defaults = DecodingDefaults(temperature=0.6, top_p=0.95)
+        config = load_settings().engine.models["kimi-k2.6"]
+        runtime = mock.Mock(remote_model="arbitrary-alias", config=config)
+        for enabled, opt_in, expected in (
+            (True, False, {"top_p": 0.95}),
+            (False, False, {"top_p": 0.95, "temperature": 0.6}),
+            (True, True, {"top_p": 0.95, "temperature": 1.0}),
+        ):
+            request = ResponseRequest(model="chat", input="Hi", thinking="enabled" if enabled else "disabled",
+                                      decoding={"use_recommended": opt_in})
+            payload = engine._checked_payload(runtime, request)
+            self.assertEqual({k: payload[k] for k in ("top_p", "temperature") if k in payload}, expected)
+
     def test_kimi_thinking_omits_non_one_temperature(self) -> None:
         engine = openai_remote_module.OpenAIRemoteEngine.__new__(
             openai_remote_module.OpenAIRemoteEngine
@@ -513,6 +552,8 @@ class OpenAIRemoteEngineTests(unittest.TestCase):
                 model_path=None,
                 backend="openai_remote",
                 remote_thinking="disabled",
+                remote_fixed_sampling=True,
+                recommended_decoding={"default": {"temperature": 1.0, "top_p": 0.95}, "off": {"temperature": 0.6}},
             ),
             base_url="https://api.moonshot.ai/v1",
             api_key_env="EXAMPLE_API_KEY",
@@ -551,6 +592,8 @@ class OpenAIRemoteEngineTests(unittest.TestCase):
                 model_path=None,
                 backend="openai_remote",
                 remote_thinking="disabled",
+                remote_fixed_sampling=True,
+                recommended_decoding={"default": {"temperature": 1.0, "top_p": 0.95}, "off": {"temperature": 0.6}},
             ),
             base_url="https://api.moonshot.ai/v1",
             api_key_env="EXAMPLE_API_KEY",

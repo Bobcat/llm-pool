@@ -48,10 +48,38 @@ class ConfigTests(unittest.TestCase):
                 self.assertFalse(model.enabled)
                 self.assertEqual(model.backend, "vllm_serve")
                 self.assertTrue(model.vllm_model)
+                self.assertEqual(model.max_output_tokens, 8192)
+                self.assertEqual(model.vllm_max_model_len, 32768)
+                self.assertEqual(model.target_inflight, 6)
                 self.assertFalse(model.vllm_trust_remote_code)
                 self.assertIn("--enable-auto-tool-choice", model.vllm_serve_extra_args)
                 self.assertIn("--tool-call-parser", model.vllm_serve_extra_args)
                 self.assertNotIn("--max-num-seqs", model.vllm_serve_extra_args)
+
+    def test_validate_recommended_decoding_and_reasoning_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "settings.json"
+            for fields in (
+                {"reasoning_default": "not-listed"},
+                {"max_output_tokens": True},
+                {"max_output_tokens": 0},
+                {"max_output_tokens": 8193},
+                {"backend": "openai_remote", "max_output_tokens": 8192},
+                {"backend": "ct2", "max_output_tokens": 8192},
+                {"remote_fixed_sampling": True},
+                {"recommended_decoding": {"high": {"top_k": 10}}},
+                {"recommended_decoding": {"default": {"max_tokens": 4000}}},
+                {"recommended_decoding": {"default": {"top_k": True}}},
+                {"recommended_decoding": {"off": {"min_p": 1.1}}},
+                {"recommended_decoding": {"default": {"repetition_penalty": 0}}},
+                {"recommended_decoding": {"default": {"temperature": None}}},
+                {"backend": "openai_remote", "recommended_decoding": {"default": {"top_k": 10}}},
+                {"backend": "ct2", "recommended_decoding": {"default": {"temperature": 1}}},
+            ):
+                model = {"model_path": "/model", "backend": "vllm_serve", "reasoning_efforts": ["none", "low"], **fields}
+                path.write_text(json.dumps({"engine": {"models": {"chat": model}}}))
+                with self.subTest(fields=fields), self.assertRaisesRegex(ValueError, "engine.models.chat"):
+                    load_settings(path)
 
     def test_default_settings_leave_deepseek_disabled(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -7,7 +7,9 @@ import math
 import os
 from pathlib import Path
 
-from app.limits import MAX_OUTPUT_TOKENS
+from pydantic import BaseModel, Field
+
+from app.limits import DEFAULT_MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS, MAX_THINKING_TOKENS
 
 DEFAULT_SETTINGS_PATH = Path(__file__).resolve().parents[1] / "config" / "settings.json"
 DEFAULT_LOCAL_SETTINGS_PATH = Path(__file__).resolve().parents[1] / "config" / "local.json"
@@ -32,6 +34,15 @@ _VLLM_SERVE_REASONING_EFFORTS = frozenset(
 class ModelDisplay:
     display_name: str | None = None
     short_description: str | None = None
+
+
+class SamplingParams(BaseModel):
+    top_k: int | None = Field(default=None, ge=1, le=200)
+    top_p: float | None = Field(default=None, gt=0.0, le=1.0)
+    min_p: float | None = Field(default=None, ge=0.0, le=1.0)
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+    presence_penalty: float | None = Field(default=None, ge=-2.0, le=2.0)
+    repetition_penalty: float | None = Field(default=None, ge=0.0, le=4.0)
 
 
 @dataclass(frozen=True)
@@ -72,7 +83,11 @@ class ModelSettings:
     remote_health_check: str = "config_only"
     remote_max_retries: int = 0
     remote_thinking: str | None = None
+    remote_fixed_sampling: bool = False
     reasoning_efforts: tuple[str, ...] = ()
+    reasoning_default: str | None = None
+    recommended_decoding: dict[str, dict[str, float | int]] = field(default_factory=dict)
+    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
     thinking_token_budget_max: int | None = None
     remote_prompt_cache_key_enabled: bool = False
     remote_tool_calling: bool = False
@@ -311,6 +326,15 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
         reasoning_efforts = _coerce_reasoning_efforts(
             model_payload.get("reasoning_efforts")
         )
+        reasoning_default = model_payload.get("reasoning_default")
+        if reasoning_default is not None and reasoning_default not in reasoning_efforts:
+            raise ValueError(f"engine.models.{model_name}.reasoning_default must be in reasoning_efforts")
+        recommended_decoding = _recommended_decoding(
+            model_payload.get("recommended_decoding", {}), resolved_backend, reasoning_efforts, model_name
+        )
+        fixed_sampling = _coerce_optional_bool(model_payload.get("remote_fixed_sampling"), "remote_fixed_sampling")
+        if fixed_sampling and (resolved_backend != "openai_remote" or not recommended_decoding.get("default")):
+            raise ValueError(f"engine.models.{model_name}.remote_fixed_sampling requires an OpenAI remote sampling profile")
         if resolved_backend == "vllm_serve":
             unsupported_efforts = tuple(
                 effort
@@ -326,15 +350,20 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             model_payload.get("vllm_serve_extra_args"),
             "vllm_serve_extra_args",
         )
+        max_output_tokens = model_payload.get("max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS)
+        if "max_output_tokens" in model_payload and resolved_backend != "vllm_serve":
+            raise ValueError(f"engine.models.{model_name}.max_output_tokens requires vllm_serve")
+        if type(max_output_tokens) is not int or not 1 <= max_output_tokens <= MAX_OUTPUT_TOKENS:
+            raise ValueError(f"engine.models.{model_name}.max_output_tokens must be an integer from 1 to {MAX_OUTPUT_TOKENS}")
         thinking_token_budget_max = _coerce_optional_positive_int(
             model_payload.get("thinking_token_budget_max")
         )
         if (
             thinking_token_budget_max is not None
-            and thinking_token_budget_max > MAX_OUTPUT_TOKENS
+            and thinking_token_budget_max > MAX_THINKING_TOKENS
         ):
             raise ValueError(
-                f"thinking_token_budget_max must be at most {MAX_OUTPUT_TOKENS}"
+                f"thinking_token_budget_max must be at most {MAX_THINKING_TOKENS}"
             )
         if thinking_token_budget_max is not None:
             if resolved_backend != "vllm_serve":
@@ -410,7 +439,11 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             remote_health_check=remote_health_check,
             remote_max_retries=int(model_payload.get("remote_max_retries", 0)),
             remote_thinking=remote_thinking,
+            remote_fixed_sampling=bool(fixed_sampling),
             reasoning_efforts=reasoning_efforts,
+            reasoning_default=reasoning_default,
+            recommended_decoding=recommended_decoding,
+            max_output_tokens=max_output_tokens,
             thinking_token_budget_max=thinking_token_budget_max,
             remote_prompt_cache_key_enabled=bool(
                 model_payload.get("remote_prompt_cache_key_enabled", False)
@@ -834,6 +867,34 @@ def _coerce_fairness_weights(value: object) -> dict[str, float]:
             f"engine.fairness.weights['{key}']",
         )
     return parsed
+
+
+def _recommended_decoding(
+    value: object, backend: str, efforts: tuple[str, ...], model_name: str,
+) -> dict[str, dict[str, float | int]]:
+    path = f"engine.models.{model_name}.recommended_decoding"
+    if not isinstance(value, dict):
+        raise ValueError(f"{path} must be an object")
+    if not value:
+        return {}
+    if backend not in {"vllm_serve", "openai_remote"}:
+        raise ValueError(f"{path} is unsupported for {backend}")
+    allowed = set(SamplingParams.model_fields) if backend == "vllm_serve" else {"temperature", "top_p"}
+    modes = {"default", "off", *efforts} - {"none"}
+    result = {}
+    for mode, params in value.items():
+        if mode not in modes:
+            raise ValueError(f"{path} has an unsupported mode: {mode}")
+        if not isinstance(params, dict) or not params.keys() <= allowed:
+            raise ValueError(f"{path}.{mode} must contain only {', '.join(sorted(allowed))}")
+        try:
+            values = SamplingParams.model_validate(params, strict=True).model_dump(exclude_none=True)
+        except ValueError as exc:
+            raise ValueError(f"{path}.{mode}: {exc}") from exc
+        if len(values) != len(params) or values.get("repetition_penalty") == 0:
+            raise ValueError(f"{path}.{mode} contains a null value or zero repetition_penalty")
+        result[mode] = values
+    return result
 
 
 def _coerce_reasoning_efforts(value: object) -> tuple[str, ...]:

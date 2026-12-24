@@ -31,9 +31,11 @@ from .chat_stream import open_chat_stream, stream_chat_completion
 from .common import BackendExecutionError
 from .common import LOGGER
 from .common import ResolvedDecoding
+from .common import _THINKING_CONTROL_PROMPT_FORMATS
 from .common import _chat_completion_finish_reason
 from .common import _chat_completion_metadata
 from .common import _chat_completion_reasoning_tokens
+from .common import _chat_sampling
 from .common import _exception_message
 from .common import _request_explicitly_enables_thinking
 from .common import _resolve_request_enable_thinking
@@ -395,33 +397,35 @@ class VllmServeEngine:
         payload: dict[str, object] = {
             "model": runtime.remote_model,
             "messages": self._chat_messages(request),
-            "temperature": decoding.temperature,
-            "top_k": decoding.top_k,
-            "top_p": decoding.top_p,
             "max_tokens": decoding.max_tokens,
         }
-        if decoding.stop:
-            payload["stop"] = decoding.stop
+        enable_thinking = _resolve_request_enable_thinking(request, runtime.config.enable_thinking)
+        payload.update(_chat_sampling(
+            request, runtime.config, enable_thinking,
+            {"temperature": decoding.temperature, "top_k": decoding.top_k, "top_p": decoding.top_p},
+        ))
         if request.decoding.presence_penalty is not None:
             payload["presence_penalty"] = request.decoding.presence_penalty
+        if request.decoding.min_p is not None:
+            payload["min_p"] = request.decoding.min_p
+        if decoding.stop:
+            payload["stop"] = decoding.stop
         if request.decoding.skip_special_tokens is not None:
             payload["skip_special_tokens"] = request.decoding.skip_special_tokens
         if request.tools:
             payload["tools"] = [tool.model_dump() for tool in request.tools]
             payload["tool_choice"] = "auto"
             payload["parallel_tool_calls"] = request.parallel_tool_calls
-        enable_thinking = _resolve_request_enable_thinking(
-            request,
-            runtime.config.enable_thinking,
-        )
-        if runtime.config.prompt_format == "gemma4_template" and enable_thinking is not None:
-            payload["chat_template_kwargs"] = {
-                "enable_thinking": enable_thinking
-            }
+        prompt_format = runtime.config.prompt_format
+        if prompt_format in _THINKING_CONTROL_PROMPT_FORMATS["vllm_serve"] and enable_thinking is not None:
+            payload["chat_template_kwargs"] = {"enable_thinking": enable_thinking}
         if request.thinking_token_budget is not None:
             payload["thinking_token_budget"] = request.thinking_token_budget
         if request.reasoning_effort is not None:
-            payload["reasoning_effort"] = request.reasoning_effort
+            if prompt_format == "muse_glimmer_template":
+                payload["chat_template_kwargs"] = {"reasoning_strength": request.reasoning_effort}
+            else:
+                payload["reasoning_effort"] = request.reasoning_effort
         if request.mm_processor_kwargs:
             payload["mm_processor_kwargs"] = dict(request.mm_processor_kwargs)
         if request.response_format is not None:
@@ -455,6 +459,8 @@ class VllmServeEngine:
         }
         if message.tool_calls:
             payload["tool_calls"] = [call.model_dump() for call in message.tool_calls]
+            if message.reasoning_content is not None:
+                payload["reasoning"] = message.reasoning_content
         if message.tool_call_id is not None:
             payload["tool_call_id"] = message.tool_call_id
         return payload
@@ -682,7 +688,7 @@ class VllmServeEngine:
         ignored: dict[str, object] = {}
         if request.decoding.beam_size is not None:
             ignored["beam_size"] = request.decoding.beam_size
-        if request.decoding.repetition_penalty is not None:
+        if request.decoding.repetition_penalty is not None and not request.decoding.use_recommended:
             ignored["repetition_penalty"] = request.decoding.repetition_penalty
         if not ignored:
             return

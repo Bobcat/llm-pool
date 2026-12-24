@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from app.config import ModelSettings
+    from app.schemas import ResponseRequest
 
 
 LOGGER = logging.getLogger("llm_pool.engine")
@@ -89,7 +90,7 @@ _GGUF_FLASH_ATTN_ALLOWED_VALUES = ("on", "off", "auto")
 
 _EXLLAMA_CACHE_BIT_ALLOWED_VALUES = (2, 3, 4, 5, 6, 7, 8)
 
-_VLLM_KV_CACHE_DTYPE_ALLOWED_VALUES = ("auto", "fp8", "fp8_e4m3", "fp8_e5m2")
+_VLLM_KV_CACHE_DTYPE_ALLOWED_VALUES = ("auto", "fp8", "fp8_e4m3", "fp8_e5m2", "nvfp4")
 _TRTLLM_KV_CACHE_DTYPE_ALLOWED_VALUES = ("auto", "fp8", "nvfp4")
 _SGLANG_KV_CACHE_DTYPE_ALLOWED_VALUES = (
     "auto",
@@ -113,6 +114,8 @@ _COMMON_MODEL_DEFINITION_FIELDS = (
     "replica_max",
     "target_inflight",
     "reasoning_efforts",
+    "reasoning_default",
+    "recommended_decoding",
 )
 
 _BACKEND_MODEL_DEFINITION_FIELDS = {
@@ -181,6 +184,7 @@ _BACKEND_MODEL_DEFINITION_FIELDS = {
         "remote_health_check",
         "remote_max_retries",
         "remote_thinking",
+        "remote_fixed_sampling",
         "remote_prompt_cache_key_enabled",
         "remote_file_mode",
         "remote_file_purpose",
@@ -231,6 +235,7 @@ _BACKEND_MODEL_DEFINITION_FIELDS = {
         "vllm_serve_env",
         "vllm_serve_api_key",
         "vllm_serve_extra_args",
+        "max_output_tokens",
         "thinking_token_budget_max",
     ),
     "trtllm_serve": (
@@ -305,7 +310,7 @@ _THINKING_CONTROL_PROMPT_FORMATS = {
     "sglang_serve": frozenset({"gemma4_template"}),
     "trtllm_serve": frozenset({"gemma4_template"}),
     "vllm": frozenset({"gemma4_template", "qwen3_template"}),
-    "vllm_serve": frozenset({"gemma4_template"}),
+    "vllm_serve": frozenset({"gemma4_template", "nemotron_v3_template"}),
 }
 _DEFAULT_THINKING_MODES = ("default",)
 _ANTHROPIC_THINKING_MODES = ("default", "disabled")
@@ -400,6 +405,25 @@ def _resolve_request_enable_thinking(request, default: bool | None) -> bool | No
     if request.thinking == "disabled":
         return False
     return default
+
+
+def _chat_sampling(
+    request: ResponseRequest,
+    model: ModelSettings,
+    thinking: bool | None,
+    legacy: dict[str, float | int],
+) -> dict[str, float | int]:
+    if not request.decoding.use_recommended and not model.remote_fixed_sampling:
+        return legacy
+    profiles = model.recommended_decoding
+    effort = request.reasoning_effort or model.reasoning_default
+    if thinking is False or (thinking is None and effort == "none"):
+        effort = "off"
+    profile = {**profiles.get("default", {}), **profiles.get(effort or "default", {})}
+    values = {**profile, **request.decoding.sampling_overrides()} if request.decoding.use_recommended else legacy
+    if model.remote_fixed_sampling:
+        return {key: value for key, value in values.items() if profile.get(key) == value}
+    return values
 
 
 def _request_explicitly_enables_thinking(request) -> bool:

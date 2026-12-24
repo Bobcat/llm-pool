@@ -222,6 +222,8 @@ class ModelRouterEngineTests(unittest.TestCase):
                     "type": "json_schema",
                     "json_schema": {"name": "result", "schema": {"type": "object"}},
                 }}, "response_format_unsupported"),
+                ({"decoding": {"use_recommended": True}}, "recommended_decoding_unsupported"),
+                ({"decoding": {"min_p": 0}}, "min_p_unsupported"),
                 ({"decoding": {"presence_penalty": 1.5}}, "presence_penalty_unsupported"),
                 ({"decoding": {"skip_special_tokens": False}}, "skip_special_tokens_unsupported"),
             ):
@@ -627,6 +629,21 @@ class ModelRouterEngineTests(unittest.TestCase):
                 engine.admin_models_payload()["models"][0]["inflight_requests"],
                 0,
             )
+        finally:
+            engine.close()
+
+    def test_admin_advertises_reasoning_defaults_for_both_kinds_of_controls(self) -> None:
+        models = {
+            "effort": ModelSettings(model_path=None, backend="vllm_serve", enabled=False,
+                                    reasoning_efforts=("none", "low"), reasoning_default="low"),
+            "binary": ModelSettings(model_path=None, backend="vllm_serve", enabled=False,
+                                    prompt_format="gemma4_template", enable_thinking=False),
+        }
+        engine = ModelRouterEngine(AppSettings(engine=EngineSettings(models=models)))
+        try:
+            entries = engine.admin_models_payload()["models"]
+            self.assertEqual({item["name"]: item["capabilities"]["reasoning_default"] for item in entries},
+                             {"effort": "low", "binary": "disabled"})
         finally:
             engine.close()
 

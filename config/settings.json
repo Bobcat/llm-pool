@@ -200,6 +200,9 @@
         "enabled": false
       },
       "gemma-4-26b-a4b-it-nvidia-nvfp4-vllm-serve": {
+        "recommended_decoding": {
+          "default": {"temperature": 1.0, "top_p": 0.95, "top_k": 64}
+        },
         "display": {
           "display_name": "Gemma 4 26B A4B",
           "short_description": "Efficient reasoning and image understanding"
@@ -565,60 +568,59 @@
         "enabled": false
       },
       "nemotron-3.5-lightning-30b-a3b-nvfp4-vllm-serve": {
+        "recommended_decoding": {
+          "default": {"temperature": 1.0, "top_p": 0.95}
+        },
         "display": {
-          "display_name": "Nemotron 3.5 Lightning 30B A3B"
+          "display_name": "NVIDIA Nemotron 3.5 Lightning 30B A3B",
+          "short_description": "Fast, efficient reasoning for long-running tasks"
         },
         "backend": "vllm_serve",
         "model_path": null,
-        "prompt_format": "generic",
-        "enable_thinking": false,
-        "target_inflight": 8,
+        "prompt_format": "nemotron_v3_template",
+        "enable_thinking": true,
+        "target_inflight": 6,
         "modalities": [
           "text"
         ],
         "vllm_model": "/home/gunnar/models/nvidia/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-NVFP4",
         "vllm_dtype": "auto",
         "vllm_gpu_memory_utilization": 0.01,
-        "vllm_kv_cache_memory_bytes": 8589934592,
+        "vllm_kv_cache_memory_bytes": 1073741824,
         "vllm_kv_cache_dtype": "fp8",
+        "max_output_tokens": 8192,
         "vllm_max_model_len": 32768,
         "vllm_trust_remote_code": false,
         "vllm_speculative_method": "mtp",
         "vllm_speculative_moe_backend": "triton",
         "vllm_num_speculative_tokens": 1,
-        "vllm_serve_binary": "/home/gunnar/.cache/llm-pool/vllm-v0271-cu130/bin/vllm",
+        "vllm_serve_binary": "/home/gunnar/.cache/llm-pool/vllm-v035-cu132/bin/vllm",
         "vllm_serve_model_alias": "nemotron-3.5-lightning-30b-a3b-nvfp4-vllm-serve",
-        "vllm_serve_start_timeout_s": 900.0,
+        "vllm_serve_start_timeout_s": 1200.0,
         "vllm_serve_library_path": [
-          "/home/gunnar/.cache/llm-pool/vllm-v0271-cu130/lib/python3.13/site-packages/nvidia/cu13/lib",
-          "/home/gunnar/.cache/llm-pool/vllm-v0271-cu130/lib/python3.13/site-packages/nvidia/cudnn/lib",
-          "/home/gunnar/.cache/llm-pool/vllm-v0271-cu130/lib/python3.13/site-packages/nvidia/cusparselt/lib",
-          "/home/gunnar/.cache/llm-pool/vllm-v0271-cu130/lib/python3.13/site-packages/nvidia/nccl/lib",
-          "/home/gunnar/.cache/llm-pool/vllm-v0271-cu130/lib/python3.13/site-packages/nvidia/nvshmem/lib"
+          "/home/gunnar/.cache/llm-pool/vllm-v035-cu132/cuda-compat",
+          "/home/gunnar/.cache/llm-pool/vllm-v035-cu132/lib/python3.13/site-packages/nvidia/cu13/lib"
         ],
         "vllm_serve_env": {
-          "CUDA_HOME": "/home/gunnar/.cache/llm-pool/vllm-v0271-cu130/lib/python3.13/site-packages/nvidia/cu13",
-          "CUDA_PATH": "/home/gunnar/.cache/llm-pool/vllm-v0271-cu130/lib/python3.13/site-packages/nvidia/cu13",
-          "FLASHINFER_EXTRA_CUDAFLAGS": "",
-          "MAX_JOBS": "2",
-          "PATH": "/home/gunnar/.cache/llm-pool/vllm-v0271-cu130/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-          "TORCHINDUCTOR_COMPILE_THREADS": "2",
-          "VLLM_USE_FLASHINFER_SAMPLER": "0"
+          "CUDA_HOME": "/home/gunnar/.cache/llm-pool/vllm-v035-cu132/lib/python3.13/site-packages/nvidia/cu13",
+          "CUDA_PATH": "/home/gunnar/.cache/llm-pool/vllm-v035-cu132/lib/python3.13/site-packages/nvidia/cu13",
+          "VLLM_NO_USAGE_STATS": "1",
+          "VLLM_USE_FLASHINFER_SAMPLER": "0",
+          "MAX_JOBS": "1",
+          "FLASHINFER_NVCC_THREADS": "1",
+          "TORCHINDUCTOR_COMPILE_THREADS": "1",
+          "PATH": "/home/gunnar/.cache/llm-pool/vllm-v035-cu132/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
         },
         "vllm_serve_extra_args": [
           "--moe-backend",
           "marlin",
           "--mamba-backend",
           "flashinfer",
-          "--mamba-cache-mode",
-          "align",
           "--mamba-ssm-cache-dtype",
           "float16",
           "--enable-prefix-caching",
           "--max-num-batched-tokens",
           "8192",
-          "--default-chat-template-kwargs",
-          "{\"enable_thinking\":false}",
           "--reasoning-parser",
           "nemotron_v3",
           "--tool-call-parser",
@@ -628,14 +630,19 @@
         "enabled": false
       },
       "muse-glimmer-30b-nvfp4-vllm-serve": {
+        "reasoning_default": "high",
+        "recommended_decoding": {
+          "default": {"temperature": 1.0, "top_p": 0.95, "top_k": 64}
+        },
         "display": {
-          "display_name": "Muse Glimmer 30B"
+          "display_name": "Meta Muse Glimmer 30B",
+          "short_description": "Works with images and tools across multiple steps"
         },
         "backend": "vllm_serve",
         "model_path": null,
-        "prompt_format": "generic",
-        "enable_thinking": true,
-        "target_inflight": 4,
+        "prompt_format": "muse_glimmer_template",
+        "reasoning_efforts": ["low", "medium", "high", "xhigh"],
+        "target_inflight": 6,
         "modalities": [
           "text",
           "image"
@@ -643,31 +650,30 @@
         "vllm_model": "/home/gunnar/models/RedHatAI/Muse-Glimmer-30B-NVFP4",
         "vllm_dtype": "auto",
         "vllm_gpu_memory_utilization": 0.01,
-        "vllm_kv_cache_memory_bytes": 8589934592,
+        "vllm_kv_cache_memory_bytes": 2147483648,
         "vllm_kv_cache_dtype": "fp8",
+        "max_output_tokens": 8192,
         "vllm_max_model_len": 32768,
         "vllm_trust_remote_code": false,
         "vllm_limit_mm_per_prompt": {
           "image": 1
         },
-        "vllm_serve_binary": "/home/gunnar/.cache/llm-pool/vllm-muse-glimmer-cu130/bin/vllm",
+        "vllm_serve_binary": "/home/gunnar/.cache/llm-pool/vllm-v035-cu132/bin/vllm",
         "vllm_serve_model_alias": "muse-glimmer-30b-nvfp4-vllm-serve",
         "vllm_serve_start_timeout_s": 900.0,
         "vllm_serve_library_path": [
-          "/home/gunnar/.cache/llm-pool/vllm-muse-glimmer-cu130/lib/python3.12/site-packages/nvidia/cu13/lib",
-          "/home/gunnar/.cache/llm-pool/vllm-muse-glimmer-cu130/lib/python3.12/site-packages/nvidia/cudnn/lib",
-          "/home/gunnar/.cache/llm-pool/vllm-muse-glimmer-cu130/lib/python3.12/site-packages/nvidia/cusparselt/lib",
-          "/home/gunnar/.cache/llm-pool/vllm-muse-glimmer-cu130/lib/python3.12/site-packages/nvidia/nccl/lib",
-          "/home/gunnar/.cache/llm-pool/vllm-muse-glimmer-cu130/lib/python3.12/site-packages/nvidia/nvshmem/lib"
+          "/home/gunnar/.cache/llm-pool/vllm-v035-cu132/cuda-compat",
+          "/home/gunnar/.cache/llm-pool/vllm-v035-cu132/lib/python3.13/site-packages/nvidia/cu13/lib"
         ],
         "vllm_serve_env": {
-          "CUDA_HOME": "/home/gunnar/.cache/llm-pool/vllm-muse-glimmer-cu130/lib/python3.12/site-packages/nvidia/cu13",
-          "CUDA_PATH": "/home/gunnar/.cache/llm-pool/vllm-muse-glimmer-cu130/lib/python3.12/site-packages/nvidia/cu13",
-          "FLASHINFER_EXTRA_CUDAFLAGS": "",
-          "MAX_JOBS": "2",
-          "PATH": "/home/gunnar/.cache/llm-pool/vllm-muse-glimmer-cu130/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-          "TORCHINDUCTOR_COMPILE_THREADS": "2",
-          "VLLM_USE_FLASHINFER_SAMPLER": "0"
+          "CUDA_HOME": "/home/gunnar/.cache/llm-pool/vllm-v035-cu132/lib/python3.13/site-packages/nvidia/cu13",
+          "CUDA_PATH": "/home/gunnar/.cache/llm-pool/vllm-v035-cu132/lib/python3.13/site-packages/nvidia/cu13",
+          "VLLM_NO_USAGE_STATS": "1",
+          "VLLM_USE_FLASHINFER_SAMPLER": "0",
+          "MAX_JOBS": "1",
+          "FLASHINFER_NVCC_THREADS": "1",
+          "TORCHINDUCTOR_COMPILE_THREADS": "1",
+          "PATH": "/home/gunnar/.cache/llm-pool/vllm-v035-cu132/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
         },
         "vllm_serve_extra_args": [
           "--generation-config",
@@ -683,15 +689,20 @@
         "enabled": false
       },
       "inkling-2-mini-vllm-serve": {
+        "reasoning_default": "high",
+        "recommended_decoding": {
+          "default": {"temperature": 1.0}
+        },
         "display": {
           "display_name": "Inkling 2 Mini",
           "short_description": "Compact reasoning model for coding and tool use"
         },
         "backend": "vllm_serve",
-        "target_inflight": 1,
+        "target_inflight": 6,
         "vllm_gpu_memory_utilization": 0.25,
-        "vllm_kv_cache_memory_bytes": 4294967296,
+        "vllm_kv_cache_memory_bytes": 6442450944,
         "vllm_kv_cache_dtype": "fp8",
+        "max_output_tokens": 8192,
         "vllm_max_model_len": 32768,
         "device": "cuda",
         "modalities": [
@@ -705,15 +716,15 @@
           "xhigh"
         ],
         "vllm_model": "/home/gunnar/models/thinkingmachines/Inkling-2-Mini",
-        "vllm_serve_binary": "/home/gunnar/.cache/llm-pool/vllm-inkling2-f2f9edc-cu132/bin/vllm",
+        "vllm_serve_binary": "/home/gunnar/.cache/llm-pool/vllm-v035-cu132/bin/vllm",
         "vllm_serve_start_timeout_s": 600,
         "vllm_serve_library_path": [
-          "/home/gunnar/.cache/llm-pool/vllm-inkling2-f2f9edc-cu132/cuda-compat",
-          "/home/gunnar/.cache/llm-pool/vllm-inkling2-f2f9edc-cu132/lib/python3.13/site-packages/nvidia/cu13/lib"
+          "/home/gunnar/.cache/llm-pool/vllm-v035-cu132/cuda-compat",
+          "/home/gunnar/.cache/llm-pool/vllm-v035-cu132/lib/python3.13/site-packages/nvidia/cu13/lib"
         ],
         "vllm_serve_env": {
-          "CUDA_HOME": "/home/gunnar/.cache/llm-pool/vllm-inkling2-f2f9edc-cu132/lib/python3.13/site-packages/nvidia/cu13",
-          "CUDA_PATH": "/home/gunnar/.cache/llm-pool/vllm-inkling2-f2f9edc-cu132/lib/python3.13/site-packages/nvidia/cu13",
+          "CUDA_HOME": "/home/gunnar/.cache/llm-pool/vllm-v035-cu132/lib/python3.13/site-packages/nvidia/cu13",
+          "CUDA_PATH": "/home/gunnar/.cache/llm-pool/vllm-v035-cu132/lib/python3.13/site-packages/nvidia/cu13",
           "VLLM_NO_USAGE_STATS": "1",
           "MAX_JOBS": "1",
           "FLASHINFER_NVCC_THREADS": "1",
@@ -727,11 +738,16 @@
           "inkling",
           "--language-model-only",
           "--max-num-batched-tokens",
-          "2048"
+          "512"
         ],
         "enabled": false
       },
       "qwen4-35b-a3b-nvfp4": {
+        "reasoning_default": "high",
+        "recommended_decoding": {
+          "default": {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0, "repetition_penalty": 1.0},
+          "off": {"temperature": 0.7, "top_p": 0.8, "presence_penalty": 1.5}
+        },
         "display": {
           "display_name": "Qwen 4 35B A3B",
           "short_description": "Adjustable reasoning for coding and multi-step tasks"
@@ -751,8 +767,9 @@
         "target_inflight": 6,
         "vllm_model": "/home/gunnar/models/RadixArk/Qwen4-35B-A3B-NVFP4",
         "vllm_gpu_memory_utilization": 0.01,
-        "vllm_kv_cache_memory_bytes": 4294967296,
-        "vllm_kv_cache_dtype": "fp8",
+        "vllm_kv_cache_memory_bytes": 3221225472,
+        "vllm_kv_cache_dtype": "nvfp4",
+        "max_output_tokens": 8192,
         "vllm_max_model_len": 32768,
         "vllm_speculative_method": "mtp",
         "vllm_num_speculative_tokens": 3,
@@ -770,7 +787,9 @@
           "qwen4",
           "--enable-auto-tool-choice",
           "--tool-call-parser",
-          "qwen4"
+          "qwen4",
+          "--attention-config.indexer_kv_dtype",
+          "fp8"
         ],
         "enabled": false
       },
@@ -782,6 +801,11 @@
         "enabled": false
       },
       "kimi-k2.6": {
+        "remote_fixed_sampling": true,
+        "recommended_decoding": {
+          "default": {"temperature": 1.0, "top_p": 0.95},
+          "off": {"temperature": 0.6}
+        },
         "backend": "openai_remote",
         "remote_api_kind": "chat_completions",
         "remote_base_url": "https://api.moonshot.ai/v1",
@@ -802,6 +826,10 @@
         "enabled": false
       },
       "deepseek-flash": {
+        "reasoning_default": "high",
+        "recommended_decoding": {
+          "off": {"temperature": 1.0}
+        },
         "backend": "openai_remote",
         "ordered_system_messages": true,
         "remote_tool_calling": true,

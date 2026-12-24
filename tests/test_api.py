@@ -52,6 +52,49 @@ class ApiTests(unittest.TestCase):
                     os.environ["LLM_POOL_SETTINGS_PATH"] = previous
         return TestClient(app)
 
+    def test_output_ceiling_is_advertised_and_enforced_before_dispatch(self) -> None:
+        from app import engine as engine_module
+        from app.schemas import EngineResult
+
+        sent = []
+
+        class FakeVllmServeEngine:
+            def __init__(self, scoped_settings):
+                self._models = {name: object() for name in scoped_settings.engine.models}
+
+            def complete(self, request):
+                sent.append(request.decoding.max_tokens)
+                return EngineResult(text="ok")
+
+            def stream(self, request, emit, cancellation):
+                return self.complete(request)
+
+        profile = {"backend": "vllm_serve", "vllm_model": "/tmp/test-model"}
+        models = {"standard": profile, "extended": {**profile, "max_output_tokens": 8192}}
+        with (
+            mock.patch.object(engine_module, "VllmServeEngine", FakeVllmServeEngine),
+            self._create_client(json.dumps({"engine": {"models": models}})) as client,
+        ):
+            catalog = client.get("/v1/admin/models").json()["models"]
+            self.assertEqual({m["name"]: m["capabilities"]["max_output_tokens"] for m in catalog},
+                             {"standard": 4096, "extended": 8192})
+            for stream in (False, True):
+                for name, tokens, status in (
+                    ("standard", 4096, 200), ("standard", 4097, 400),
+                    ("extended", 8192, 200), ("extended", 8193, 422),
+                ):
+                    response = client.post("/v1/responses", json={
+                        "model": name, "input": "test", "stream": stream, "decoding": {"max_tokens": tokens},
+                    })
+                    self.assertEqual(response.status_code, status, response.text)
+                    if status == 400:
+                        self.assertEqual(response.json()["detail"]["code"], "max_tokens_out_of_range")
+            response = client.post("/v1/responses", json={
+                "model": "extended", "input": "test", "decoding": {"max_tokens": 8192}, "thinking_token_budget": 4097,
+            })
+            self.assertEqual(response.status_code, 422)
+        self.assertEqual(sent, [4096, 8192, 4096, 8192])
+
     def test_tool_calls_survive_the_routed_stream_and_require_launch_flags(self) -> None:
         from app import engine as engine_module
         from app.schemas import EngineResult, ResponseMetrics, ToolCall

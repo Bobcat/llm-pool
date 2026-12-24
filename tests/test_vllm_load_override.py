@@ -47,6 +47,7 @@ class VllmLoadConstraintsTests(unittest.TestCase):
         )
         self.assertEqual(constraints["vllm_kv_cache_dtype"]["kind"], "enum")
         self.assertIn("fp8", constraints["vllm_kv_cache_dtype"]["allowed_values"])
+        self.assertIn("nvfp4", constraints["vllm_kv_cache_dtype"]["allowed_values"])
         self.assertEqual(constraints["vllm_kv_cache_memory_bytes"]["display_unit"], "mib")
         self.assertEqual(constraints["vllm_speculative_method"]["kind"], "string_or_null")
         self.assertIn("mtp", constraints["vllm_speculative_method"]["examples"])
@@ -102,7 +103,7 @@ class VllmApplyLoadOverrideTests(unittest.TestCase):
             resolved_backend="vllm_serve",
             load_override={
                 "vllm_max_model_len": 8192,
-                "vllm_kv_cache_dtype": "fp8",
+                "vllm_kv_cache_dtype": "nvfp4",
                 "vllm_kv_cache_memory_bytes": 2147483648,
                 "vllm_max_pixels": 4014080,
                 "vllm_speculative_method": "mtp",
@@ -114,7 +115,7 @@ class VllmApplyLoadOverrideTests(unittest.TestCase):
         )
         self.assertTrue(result.enabled)
         self.assertEqual(result.vllm_max_model_len, 8192)
-        self.assertEqual(result.vllm_kv_cache_dtype, "fp8")
+        self.assertEqual(result.vllm_kv_cache_dtype, "nvfp4")
         self.assertEqual(result.vllm_kv_cache_memory_bytes, 2147483648)
         self.assertEqual(result.vllm_mm_processor_kwargs, (("max_pixels", 4014080),))
         self.assertEqual(result.vllm_speculative_method, "mtp")

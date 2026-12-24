@@ -27,6 +27,7 @@ how much work may wait in a queue.
 - [Structured JSON Output](#structured-json-output)
 - [Multimodal Input](#multimodal-input)
 - [Multi-turn Conversations](#multi-turn-conversations)
+- [Tool calling](#tool-calling)
 
 **Runtime & Backends**
 
@@ -291,17 +292,26 @@ Supported `decoding` fields:
 
 | Field | Type | Notes |
 | --- | --- | --- |
+| `use_recommended` | `bool` | Use the model's [sampling profile](docs/runtime-admin-api.md#model-specific-sampling) for the selected thinking level. Defaults to `false`. Supported by `vllm_serve` and `openai_remote`. |
 | `beam_size` | `int` | Used by CT2. Accepted but ignored by most sampling backends. |
-| `top_k` | `int` | Used by CT2, ExLlamaV3, `llama_cpp`, `trtllm_serve`, `sglang_serve`, vLLM, and `vllm_serve`; ignored by `llama_server`, `openai_remote`, and `anthropic_remote`. |
+| `top_k` | `int` | Used by CT2, ExLlamaV3, `llama_cpp`, `trtllm_serve`, `sglang_serve`, vLLM, and `vllm_serve`. Ignored by `llama_server` and `anthropic_remote`. See below for `openai_remote`. |
 | `top_p` | `float` | Sampling control where supported. |
+| `min_p` | `float` | Minimum probability relative to the most likely token, from 0 to 1. Supported only by `vllm_serve`. |
 | `temperature` | `float` | Sampling control where supported. |
 | `presence_penalty` | `float` | From -2 to 2, inclusive. Forwarded only by `vllm_serve`. Other backends return `400 presence_penalty_unsupported`. No `engine.decoding` default. |
 | `skip_special_tokens` | `bool` | Forwarded only by `vllm_serve`; `false` keeps special tokens in the output text. Other backends return `400 skip_special_tokens_unsupported`. No `engine.decoding` default; omitted, vLLM drops them. |
-| `repetition_penalty` | `float` | Repetition penalty where supported. |
-| `max_tokens` | `int` | Maximum generated output tokens. |
+| `repetition_penalty` | `float` | Repetition penalty where supported. `vllm_serve` forwards it only with `use_recommended: true`. |
+| `max_tokens` | `int` | Output limit for one request, including reasoning tokens. Check `capabilities.max_output_tokens` in `GET /v1/admin/models`. The default ceiling is 4,096. A `vllm_serve` profile can allow up to 8,192. |
 | `stop` | `list[string]` | Extra stop strings merged with model-format stop strings where applicable. |
 
-Remote OpenAI-compatible models map `temperature`, `top_p`, `max_tokens`, and `stop` to upstream Chat Completions requests. They accept and ignore `beam_size`, `top_k`, and `repetition_penalty`. An explicit `presence_penalty` is rejected as described above.
+With `use_recommended: true`, explicit sampling values override the selected
+profile. The upstream server supplies any missing values. Output limits and
+thinking budgets stay independent of the profile.
+
+OpenAI-compatible models accept `temperature`, `top_p`, `max_tokens` and `stop`.
+They ignore `beam_size`. They reject `top_k` and `repetition_penalty` with
+`use_recommended: true` and ignore both otherwise.
+
 Anthropic V1 maps `max_tokens` and `stop` to native Messages API fields. With API version `2026-10-21`, the adapter accepts and ignores `temperature`, `top_p`, `top_k`, `beam_size`, and `repetition_penalty`.
 
 At `temperature: 0`, vLLM uses greedy decoding and disables top-k and top-p
@@ -441,12 +451,16 @@ On `openai_remote`, set `remote_tool_calling: true` for a provider that supports
 function tools. The admin models endpoint reports `capabilities.tool_calling`.
 A request to a model without tool support returns HTTP 400 with `tools_unsupported`.
 
-The model chooses whether to call a tool. The terminal SSE event `response.completed`
-includes `tool_calls` when the model made any calls. Repeat all calls in one
-`assistant` message with the `tool_calls` array and string `content`. Add one
-`tool` message per call, with the matching `tool_call_id` and the result as
-string `content`. Send this history in a new streaming request. Include `tools`
-again if the model may make another call.
+When `response.completed` contains `tool_calls`, append one `assistant` message
+to `messages`. Copy `output_text` to `content`, even when empty, and include
+the entire `tool_calls` array. If `reasoning_text` is a string, copy it
+once to `reasoning_content` on that message. It already includes the streamed
+reasoning deltas.
+
+Append one `tool` message per call with the matching `tool_call_id` and the
+result as string `content`. Keep all steps from the current turn in each
+subsequent streaming request. Include `tools` only if the model may call
+another tool. Replayed reasoning counts toward the context limit.
 
 DeepSeek expects reasoning from every previous assistant reply when thinking is
 on and the request includes tools. Copy each reply's
@@ -480,6 +494,8 @@ Common model fields:
 - `prompt_format`
 - `enable_thinking`
 - `reasoning_efforts`
+- `reasoning_default`
+- `recommended_decoding`
 - `enabled`
 - `replicas`
 - `replica_max`
@@ -897,7 +913,8 @@ Notes:
 - Do not set `--max-num-seqs` in `vllm_serve_extra_args`; `target_inflight` owns it.
 - `target_inflight` maps to vLLM `--max-num-seqs`. The KV-cache budget and request lengths still determine whether all configured sequences fit at once.
 - Keep `target_inflight` small for single-user Workbench models. A large vLLM sequence limit can cause broad CUDA graph capture sizes that reserve more VRAM than the explicit KV-cache budget suggests.
-- Live admin overrides currently include `vllm_max_model_len`, `vllm_kv_cache_dtype`, `vllm_kv_cache_memory_bytes`, `vllm_max_pixels`, `vllm_speculative_method`, `vllm_speculative_model`, `vllm_speculative_moe_backend`, `vllm_speculative_attention_backend`, and `vllm_num_speculative_tokens`.
+- `vllm_kv_cache_dtype` sets the cache precision independently of the model weights. Check that the model, GPU and attention backend support the selected format, especially `nvfp4`.
+- Live admin overrides currently include `target_inflight`, `vllm_max_model_len`, `vllm_kv_cache_dtype`, `vllm_kv_cache_memory_bytes`, `vllm_max_pixels`, `vllm_speculative_method`, `vllm_speculative_model`, `vllm_speculative_moe_backend`, `vllm_speculative_attention_backend`, and `vllm_num_speculative_tokens`.
 - vLLM sleep mode is not used; load and unload start and stop the subprocess.
 
 Qwen 3.6 NVFP4 through `vllm_serve` currently needs an upstream vLLM build with the relevant Qwen 3.5/3.6, ModelOpt, MTP, and backend support. The local config keeps that runtime isolated by pointing `vllm_serve_binary` at that separate executable and by passing the required CUDA library directories through `vllm_serve_library_path`.
