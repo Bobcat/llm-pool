@@ -459,6 +459,8 @@ class VllmServeEngine:
         }
         if message.tool_calls:
             payload["tool_calls"] = [call.model_dump() for call in message.tool_calls]
+            if message.reasoning_content is not None:
+                payload["reasoning"] = message.reasoning_content
         if message.tool_call_id is not None:
             payload["tool_call_id"] = message.tool_call_id
         return payload

@@ -256,6 +256,13 @@ class ModelRouterEngine:
                 status_code=400,
                 message=f"model {request.model!r} does not support request-level thinking",
             )
+        max_tokens = request.decoding.max_tokens or self._settings.engine.decoding.max_tokens
+        if max_tokens > model_settings.max_output_tokens:
+            raise RequestAdmissionError(
+                code="max_tokens_out_of_range",
+                status_code=400,
+                message=f"decoding.max_tokens must be at most {model_settings.max_output_tokens} for model {request.model!r}",
+            )
         self._validate_reasoning_controls(request, model_settings)
         if request.decoding.use_recommended and state.resolved_backend not in {"vllm_serve", "openai_remote"}:
             raise RequestAdmissionError(
@@ -781,6 +788,7 @@ class ModelRouterEngine:
                 "thinking_modes": thinking_modes,
                 "reasoning_efforts": list(model_settings.reasoning_efforts),
                 "reasoning_default": reasoning_default,
+                "max_output_tokens": model_settings.max_output_tokens,
                 "thinking_token_budget": (
                     {"minimum": 1, "maximum": model_settings.thinking_token_budget_max}
                     if model_settings.thinking_token_budget_max is not None

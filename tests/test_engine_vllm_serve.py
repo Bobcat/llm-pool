@@ -384,7 +384,8 @@ class VllmServeEngineTests(unittest.TestCase):
             {"role": "assistant", "content": "Hi"},
             {"role": "system", "content": "Current turn context"},
             {"role": "user", "content": "Search the web"},
-            {"role": "assistant", "content": "", "tool_calls": [call.model_dump() for call in result.tool_calls]},
+            {"role": "assistant", "content": "", "reasoning_content": "Check both.",
+             "tool_calls": [call.model_dump() for call in result.tool_calls]},
             {"role": "tool", "tool_call_id": "call_1", "content": "weather results"},
             {"role": "tool", "tool_call_id": "call_2", "content": "match results"},
         ]
@@ -392,6 +393,7 @@ class VllmServeEngineTests(unittest.TestCase):
             model="gemma4", instructions="Answer briefly.", messages=messages, stream=True,
         )
         payload = engine._chat_messages(continuation)
+        messages[4]["reasoning"] = messages[4].pop("reasoning_content")
         self.assertEqual(payload, [{"role": "system", "content": "Answer briefly."}, *messages])
 
     def test_stream_rejects_invalid_tool_fragments_and_duplicate_ids(self) -> None:

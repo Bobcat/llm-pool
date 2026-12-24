@@ -90,7 +90,7 @@ _GGUF_FLASH_ATTN_ALLOWED_VALUES = ("on", "off", "auto")
 
 _EXLLAMA_CACHE_BIT_ALLOWED_VALUES = (2, 3, 4, 5, 6, 7, 8)
 
-_VLLM_KV_CACHE_DTYPE_ALLOWED_VALUES = ("auto", "fp8", "fp8_e4m3", "fp8_e5m2")
+_VLLM_KV_CACHE_DTYPE_ALLOWED_VALUES = ("auto", "fp8", "fp8_e4m3", "fp8_e5m2", "nvfp4")
 _TRTLLM_KV_CACHE_DTYPE_ALLOWED_VALUES = ("auto", "fp8", "nvfp4")
 _SGLANG_KV_CACHE_DTYPE_ALLOWED_VALUES = (
     "auto",
@@ -235,6 +235,7 @@ _BACKEND_MODEL_DEFINITION_FIELDS = {
         "vllm_serve_env",
         "vllm_serve_api_key",
         "vllm_serve_extra_args",
+        "max_output_tokens",
         "thinking_token_budget_max",
     ),
     "trtllm_serve": (

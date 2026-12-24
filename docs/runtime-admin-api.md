@@ -29,6 +29,8 @@ Managed backend behavior:
 - [Core Concepts](#core-concepts)
 - [State Semantics](#state-semantics)
 - [Request Behavior By Runtime State](#request-behavior-by-runtime-state)
+  - [Tool calls and reasoning](#tool-calls-and-reasoning)
+  - [Model-specific sampling](#model-specific-sampling)
 - [TranslateGemma Request Notes](#translategemma-request-notes)
 - [Endpoints](#endpoints)
   - [`GET /v1/admin/models`](#get-v1adminmodels)
@@ -144,6 +146,8 @@ Request error codes include:
 - `file_input_unsupported`
 - `modality_unsupported`
 - `thinking_unsupported`
+- `tools_unsupported`
+- `ordered_system_messages_unsupported`
 - `recommended_decoding_unsupported`
 - `sampling_parameter_unsupported`
 - `min_p_unsupported`
@@ -198,6 +202,19 @@ For Qwen 4 builds that implement the vLLM reasoning controls, configure
 `vllm_serve` requests. Other backends reject it with
 `400 response_format_unsupported`. Models advertise accepted formats through
 `capabilities.response_formats`.
+
+### Tool calls and reasoning
+
+Check `capabilities.tool_calling` on `GET /v1/admin/models`. Requests with
+tool definitions or tool history require `stream: true`, including the
+request for a final answer after the client stops offering tools.
+
+For each assistant message with tool calls, send the corresponding
+`response.completed.reasoning_text` in `messages[].reasoning_content` when
+available. The pool forwards this field as `reasoning` to `vllm_serve` and
+as `reasoning_content` to `openai_remote` models configured for tools.
+Clients decide whether to retain reasoning across user turns. See
+[Tool calling](../README.md#tool-calling) for message order and DeepSeek requirements.
 
 ### Model-specific sampling
 
@@ -354,7 +371,13 @@ Example response:
         "modalities": ["text"],
         "file_inputs": false,
         "multi_turn": true,
+        "ordered_system_messages": false,
+        "tool_calling": false,
         "thinking_modes": ["default", "enabled", "disabled"],
+        "reasoning_efforts": [],
+        "reasoning_default": null,
+        "max_output_tokens": 4096,
+        "thinking_token_budget": null,
         "response_formats": ["text"]
       },
       "definition": {
@@ -396,9 +419,12 @@ Notes:
 - `capabilities.modalities` lists the accepted input modalities: `text`, `image`, and `audio`; a model may advertise any configured combination, with `text` added by default
 - `capabilities.file_inputs` reports whether the model accepts `file` content items; this is currently limited to `openai_remote` models with `remote_file_mode` configured
 - `capabilities.multi_turn` reports whether the model accepts a multi-turn `messages` array on `POST /v1/responses`; this is `true` for `llama_server`, `openai_remote`, `trtllm_serve`, `sglang_serve`, `vllm`, and `vllm_serve` models and for supported text-only `llama_cpp` chat prompt formats (`generic`, `mistral_template`, `qwen3_template`, `gemma4_template`), but remains `false` for `llama_cpp` `translategemma_template`
+- `capabilities.ordered_system_messages` indicates whether the model accepts system messages in their original positions in `messages`.
+- `capabilities.tool_calling` is true for `vllm_serve` with automatic tool choice and a tool parser, or for `openai_remote` with `remote_tool_calling` enabled.
 - `capabilities.thinking_modes` lists accepted values for request-level `thinking`; models without a safe per-request control report only `["default"]`, while supported vLLM Gemma4/Qwen3, `vllm_serve` Gemma4 and Nemotron 3.5 Lightning, TensorRT-LLM Gemma4, SGLang Gemma4, `llama_cpp` Gemma4, ExLlamaV3 Gemma4/Qwen3, CT2 Qwen3, and configured remote models report `["default", "enabled", "disabled"]`
 - `capabilities.reasoning_efforts` lists provider-defined values accepted by `reasoning_effort`; an empty list means the model has no such control
 - `capabilities.reasoning_default` gives the suggested initial selection. Configure `reasoning_default` with a value from `reasoning_efforts`. For an on/off control the pool derives the selection from the configured thinking switch. The value is `null` when no default is available. Clients send the selected value explicitly.
+- `capabilities.max_output_tokens` is the ceiling for `decoding.max_tokens`, including reasoning. It defaults to 4,096. Only `vllm_serve` accepts `engine.models.<name>.max_output_tokens` from 1 to 8,192. The pool checks the requested value or the shared decoding default before queueing. Values above the model ceiling return `400 max_tokens_out_of_range`. Values outside 1–8,192 fail request validation with HTTP 422. The model's context window can limit output further.
 - `capabilities.thinking_token_budget` is `null` when unsupported, otherwise it contains the inclusive `{ "minimum", "maximum" }` range; a request must still leave at least one output token after the budget
 - `capabilities.response_formats` is `["text", "json_schema"]` for `vllm_serve`; `trtllm_serve`, `sglang_serve`, and other backends report `["text"]`
 - `load_constraints` describes backend-specific live-load fields for UI controls
@@ -610,7 +636,7 @@ vLLM and vLLM Serve:
   "vllm_kv_cache_dtype": {
     "kind": "enum",
     "default": "auto",
-    "allowed_values": ["auto", "fp8", "fp8_e4m3", "fp8_e5m2"],
+    "allowed_values": ["auto", "fp8", "fp8_e4m3", "fp8_e5m2", "nvfp4"],
     "examples": ["auto", "fp8"]
   },
   "vllm_kv_cache_memory_bytes": {
@@ -1068,7 +1094,7 @@ vLLM and vLLM Serve load override notes:
 
 - For `vllm_serve`, `target_inflight` maps to `--max-num-seqs` and also controls llm-pool admission.
 - `vllm_max_model_len` is the per-load context length.
-- `vllm_kv_cache_dtype` quantizes the KV cache; allowed UI values are `auto`, `fp8`, `fp8_e4m3`, `fp8_e5m2`. The service accepts any dtype string vLLM supports.
+- `vllm_kv_cache_dtype` sets the KV cache data type. The UI offers `auto`, `fp8`, `fp8_e4m3`, `fp8_e5m2`, and `nvfp4`. The API accepts any dtype string vLLM supports. The list is shared across models. Support depends on the model, GPU and attention backend.
 - `vllm_kv_cache_memory_bytes` sets an absolute KV cache size in bytes. It is machine-independent and overrides `vllm_gpu_memory_utilization` for KV sizing. The `load_constraints` entry carries `unit: "bytes"` and `display_unit: "mib"` so the UI can present it in MiB.
 - Prefer keeping configured `vllm_gpu_memory_utilization` very low and controlling load-time cache budget with `vllm_kv_cache_memory_bytes`, otherwise vLLM may reserve most free VRAM.
 - `vllm_max_pixels` caps the vision-token budget per image for vision-language models; it is merged into the model's `vllm_mm_processor_kwargs` as `max_pixels`.
@@ -1249,7 +1275,13 @@ Example response:
     "modalities": ["text"],
     "file_inputs": false,
     "multi_turn": true,
+    "ordered_system_messages": false,
+    "tool_calling": false,
     "thinking_modes": ["default", "enabled", "disabled"],
+    "reasoning_efforts": [],
+    "reasoning_default": null,
+    "max_output_tokens": 4096,
+    "thinking_token_budget": null,
     "response_formats": ["text"]
   },
   "definition": {

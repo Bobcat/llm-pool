@@ -15,7 +15,7 @@ from pydantic import field_validator
 from pydantic import model_validator
 
 from app.config import ModelDisplay, SamplingParams
-from app.limits import MAX_OUTPUT_TOKENS
+from app.limits import DEFAULT_MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS, MAX_THINKING_TOKENS
 
 
 class ModalityUnsupportedError(ValueError):
@@ -179,7 +179,7 @@ class ResponseRequest(BaseModel):
     )
     thinking: ThinkingMode = "default"
     reasoning_effort: str | None = Field(default=None, min_length=1, max_length=32)
-    thinking_token_budget: int | None = Field(default=None, ge=1, le=MAX_OUTPUT_TOKENS)
+    thinking_token_budget: int | None = Field(default=None, ge=1, le=MAX_THINKING_TOKENS)
     response_format: JsonSchemaResponseFormat | None = None
     mm_processor_kwargs: dict[str, int] | None = Field(
         default=None,
@@ -396,7 +396,7 @@ class AdminLoadRequest(BaseModel):
 
 class ThinkingTokenBudgetCapability(BaseModel):
     minimum: int = Field(default=1, ge=1)
-    maximum: int = Field(ge=1, le=MAX_OUTPUT_TOKENS)
+    maximum: int = Field(ge=1, le=MAX_THINKING_TOKENS)
 
 
 class ModelCapabilities(BaseModel):
@@ -410,6 +410,7 @@ class ModelCapabilities(BaseModel):
     thinking_modes: list[ThinkingMode] = Field(default_factory=lambda: ["default"])
     reasoning_efforts: list[str] = Field(default_factory=list)
     reasoning_default: str | None = None
+    max_output_tokens: int = Field(default=DEFAULT_MAX_OUTPUT_TOKENS, ge=1, le=MAX_OUTPUT_TOKENS)
     thinking_token_budget: ThinkingTokenBudgetCapability | None = None
     response_formats: list[ResponseFormatName] = Field(default_factory=lambda: ["text"])
 

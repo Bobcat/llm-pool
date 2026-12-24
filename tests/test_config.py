@@ -48,6 +48,9 @@ class ConfigTests(unittest.TestCase):
                 self.assertFalse(model.enabled)
                 self.assertEqual(model.backend, "vllm_serve")
                 self.assertTrue(model.vllm_model)
+                self.assertEqual(model.max_output_tokens, 8192)
+                self.assertEqual(model.vllm_max_model_len, 32768)
+                self.assertEqual(model.target_inflight, 6)
                 self.assertFalse(model.vllm_trust_remote_code)
                 self.assertIn("--enable-auto-tool-choice", model.vllm_serve_extra_args)
                 self.assertIn("--tool-call-parser", model.vllm_serve_extra_args)
@@ -58,6 +61,11 @@ class ConfigTests(unittest.TestCase):
             path = Path(tmpdir) / "settings.json"
             for fields in (
                 {"reasoning_default": "not-listed"},
+                {"max_output_tokens": True},
+                {"max_output_tokens": 0},
+                {"max_output_tokens": 8193},
+                {"backend": "openai_remote", "max_output_tokens": 8192},
+                {"backend": "ct2", "max_output_tokens": 8192},
                 {"remote_fixed_sampling": True},
                 {"recommended_decoding": {"high": {"top_k": 10}}},
                 {"recommended_decoding": {"default": {"max_tokens": 4000}}},

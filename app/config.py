@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from app.limits import MAX_OUTPUT_TOKENS
+from app.limits import DEFAULT_MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS, MAX_THINKING_TOKENS
 
 DEFAULT_SETTINGS_PATH = Path(__file__).resolve().parents[1] / "config" / "settings.json"
 DEFAULT_LOCAL_SETTINGS_PATH = Path(__file__).resolve().parents[1] / "config" / "local.json"
@@ -87,6 +87,7 @@ class ModelSettings:
     reasoning_efforts: tuple[str, ...] = ()
     reasoning_default: str | None = None
     recommended_decoding: dict[str, dict[str, float | int]] = field(default_factory=dict)
+    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
     thinking_token_budget_max: int | None = None
     remote_prompt_cache_key_enabled: bool = False
     remote_tool_calling: bool = False
@@ -349,15 +350,20 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             model_payload.get("vllm_serve_extra_args"),
             "vllm_serve_extra_args",
         )
+        max_output_tokens = model_payload.get("max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS)
+        if "max_output_tokens" in model_payload and resolved_backend != "vllm_serve":
+            raise ValueError(f"engine.models.{model_name}.max_output_tokens requires vllm_serve")
+        if type(max_output_tokens) is not int or not 1 <= max_output_tokens <= MAX_OUTPUT_TOKENS:
+            raise ValueError(f"engine.models.{model_name}.max_output_tokens must be an integer from 1 to {MAX_OUTPUT_TOKENS}")
         thinking_token_budget_max = _coerce_optional_positive_int(
             model_payload.get("thinking_token_budget_max")
         )
         if (
             thinking_token_budget_max is not None
-            and thinking_token_budget_max > MAX_OUTPUT_TOKENS
+            and thinking_token_budget_max > MAX_THINKING_TOKENS
         ):
             raise ValueError(
-                f"thinking_token_budget_max must be at most {MAX_OUTPUT_TOKENS}"
+                f"thinking_token_budget_max must be at most {MAX_THINKING_TOKENS}"
             )
         if thinking_token_budget_max is not None:
             if resolved_backend != "vllm_serve":
@@ -437,6 +443,7 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             reasoning_efforts=reasoning_efforts,
             reasoning_default=reasoning_default,
             recommended_decoding=recommended_decoding,
+            max_output_tokens=max_output_tokens,
             thinking_token_budget_max=thinking_token_budget_max,
             remote_prompt_cache_key_enabled=bool(
                 model_payload.get("remote_prompt_cache_key_enabled", False)
