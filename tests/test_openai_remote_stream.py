@@ -69,6 +69,26 @@ class RemoteStreamingTests(unittest.TestCase):
         )
         return OpenAIRemoteEngine(AppSettings(engine=EngineSettings(models={"chat": profile})))
 
+    def test_remote_provider_never_receives_or_supplies_a_rendered_prompt(self):
+        observed = []
+
+        def serve(handler, body):
+            observed.append(body)
+            handler.send_response(200)
+            handler.end_headers()
+            handler.wfile.write(sse({**choice("stop", content="OK"), "prompt_text": "private"}, b"[DONE]"))
+
+        with provider(serve) as url:
+            engine = self.engine(url)
+            for enabled in (False, True):
+                request = self.request.model_copy(update={"return_prompt_text": enabled})
+                result = engine.stream(request, lambda event: True, CancellationToken())
+                self.assertEqual(result.text, "OK")
+                self.assertNotIn("prompt_text", result.metadata)
+                self.assertNotIn("prompt_text", result.metadata["upstream_response"])
+        self.assertEqual(observed[0], observed[1])
+        self.assertNotIn("return_prompt_text", observed[1])
+
     def test_receives_reasoning_and_text_before_provider_can_finish(self):
         observed = {}
         events = []

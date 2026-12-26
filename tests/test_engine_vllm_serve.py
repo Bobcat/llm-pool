@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from dataclasses import replace
 import importlib.util
 from http.server import BaseHTTPRequestHandler
 from http.server import ThreadingHTTPServer
@@ -280,9 +281,12 @@ class VllmServeEngineTests(unittest.TestCase):
 
     def test_cancelling_stream_closes_upstream_and_returns_partial_metrics(self) -> None:
         engine = self._engine()
+        runtime = engine._models["gemma4"]
+        runtime.config = replace(runtime.config, vllm_serve_return_prompt_text=True)
         upstream = BlockingStreamingResponse(
             {
                 "id": "chat-1",
+                "prompt_text": "private",
                 "choices": [{"index": 0, "delta": {"content": "partial"}}],
                 "usage": {"prompt_tokens": 8, "completion_tokens": 2},
             }
@@ -297,7 +301,7 @@ class VllmServeEngineTests(unittest.TestCase):
                 side_effect=self._fake_open_stream(upstream),
             ):
                 result_holder["result"] = engine.stream(
-                    ResponseRequest(model="gemma4", input="Hello", stream=True),
+                    ResponseRequest(model="gemma4", input="Hello", stream=True, return_prompt_text=True),
                     lambda event: True,
                     cancellation,
                 )
@@ -316,6 +320,45 @@ class VllmServeEngineTests(unittest.TestCase):
         self.assertEqual(result.metrics.engine_prompt_tokens, 8)
         self.assertEqual(result.metrics.engine_output_tokens, 2)
         self.assertEqual(result.metrics.engine_finish_reason, "cancelled")
+        self.assertNotIn("prompt_text", result.metadata)
+
+    def test_only_a_valid_first_prompt_survives_the_stream(self) -> None:
+        engine = self._engine()
+        runtime = engine._models["gemma4"]
+        runtime.config = replace(runtime.config, vllm_serve_return_prompt_text=True)
+        request = ResponseRequest(model="gemma4", input="Hello", stream=True, return_prompt_text=True)
+        limit = "é" * (1024 * 1024)
+        for value in (None, "", 3, ["text"], {"secret": True}, "\ud800", limit, limit + "a"):
+            with self.subTest(kind=type(value), length=len(value) if isinstance(value, str) else None):
+                first = {"choices": [{"delta": {"role": "assistant"}}]}
+                if value is not None:
+                    first["prompt_text"] = value
+                upstream = FakeStreamingResponse([
+                    first,
+                    {"choices": [{"delta": {"content": "OK"}, "finish_reason": "stop"}], "prompt_text": "late"},
+                    {"choices": [], "usage": {"prompt_tokens": 2}, "prompt_text": None},
+                    "[DONE]",
+                ])
+                with mock.patch.object(engine, "_open_stream", side_effect=self._fake_open_stream(upstream)) as opened:
+                    result = engine.stream(request, lambda event: True, CancellationToken())
+                opened.assert_called_once()
+                self.assertEqual(result.text, "OK")
+                self.assertNotIn("prompt_text", result.metadata["upstream_response"])
+                if value == limit:
+                    self.assertEqual(result.metadata["prompt_text"], limit)
+                else:
+                    self.assertNotIn("prompt_text", result.metadata)
+
+    def test_non_streaming_request_ignores_prompt_opt_in(self) -> None:
+        engine = self._engine()
+        runtime = engine._models["gemma4"]
+        runtime.config = replace(runtime.config, vllm_serve_return_prompt_text=True)
+        upstream = {"choices": [{"message": {"content": "OK"}, "finish_reason": "stop"}], "prompt_text": "private"}
+        with mock.patch.object(engine, "_post_json", return_value=upstream) as post:
+            result = engine.complete(ResponseRequest(model="gemma4", input="Hello", return_prompt_text=True))
+        self.assertNotIn("return_prompt_text", post.call_args.args[1])
+        self.assertNotIn("prompt_text", result.metadata)
+        self.assertNotIn("prompt_text", result.metadata["upstream_response"])
 
     def test_stream_parallel_flag_defaults_to_false_and_is_only_sent_with_tools(self) -> None:
         engine = self._engine()

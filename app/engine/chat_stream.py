@@ -118,6 +118,17 @@ def _append_tool_fragments(calls: dict[int, dict], fragments: object) -> None:
                     call["function"][key] = call["function"].get(key, "") + piece
 
 
+def _prompt_text(value: object) -> str | None:
+    limit = 2 * 1024 * 1024
+    if isinstance(value, str) and 0 < len(value) <= limit:
+        try:
+            if len(value.encode("utf-8")) <= limit:
+                return value
+        except UnicodeEncodeError:
+            pass
+    return None
+
+
 def stream_chat_completion(
     request: ResponseRequest,
     emit: Callable[[EngineStreamEvent], bool],
@@ -127,6 +138,7 @@ def stream_chat_completion(
     backend: Literal["vllm_serve", "openai_remote"],
     context_window: int | None,
     extract_usage: Callable[[dict], tuple[int | None, int | None, int | None]],
+    capture_prompt: bool = False,
 ) -> EngineResult:
     remote = backend == "openai_remote"
     prefix = "upstream" if remote else "vllm_serve"
@@ -136,6 +148,7 @@ def stream_chat_completion(
     reasoning_parts: list[str] = []
     tool_fragments: dict[int, dict] = {}
     metadata: dict[str, object] = {}
+    prompt_text = None
     prompt_tokens = output_tokens = cached_tokens = reasoning_tokens = None
     finish_reason = None
     saw_done = False
@@ -151,7 +164,7 @@ def stream_chat_completion(
         if cancellation.cancelled:
             raise OSError("stream cancelled")
         with stream as response:
-            for data in _iter_sse_data(response):
+            for index, data in enumerate(_iter_sse_data(response)):
                 if cancellation.cancelled:
                     break
                 if data == "[DONE]":
@@ -169,6 +182,8 @@ def stream_chat_completion(
                         message=message if isinstance(message, str) and message else "Streaming chat completion failed",
                     )
 
+                if index == 0 and capture_prompt and not remote:
+                    prompt_text = _prompt_text(chunk.get("prompt_text"))
                 fields = _chat_completion_metadata(chunk)
                 if not fields.get("choices"):
                     fields.pop("choices", None)
@@ -264,10 +279,13 @@ def stream_chat_completion(
         raise parse_error("returned reasoning without an answer")
 
     wall_s = max(0.0, time.perf_counter() - started)
+    result_metadata: dict[str, object] = {"upstream_response": metadata}
+    if prompt_text is not None and not cancellation.cancelled:
+        result_metadata["prompt_text"] = prompt_text
     return EngineResult(
         text="".join(text_parts),
         reasoning_text="".join(reasoning_parts) or None,
-        metadata={"upstream_response": metadata},
+        metadata=result_metadata,
         tool_calls=tool_calls,
         metrics=ResponseMetrics(
             backend_inference_wall_ms=wall_s * 1000.0,

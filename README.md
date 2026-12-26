@@ -243,6 +243,13 @@ when vLLM does not report it.
 `vllm_serve` and `openai_remote` forward text and reasoning as the backend
 generates them. Other backends split a completed response into SSE events.
 
+To inspect the text produced by a local vLLM chat template, send
+`"stream": true` and `"return_prompt_text": true`. On an
+[enabled model](docs/runtime-admin-api.md#rendered-prompts), look for
+`metadata.prompt_text` in `response.completed`. The field is optional.
+It can contain instructions, tool results and private conversation text.
+Use the engine's token counts for context usage.
+
 With `stream_batch_ms`, the first delta of each kind goes out immediately.
 Later adjacent deltas of the same kind can share a buffer of up to 256
 characters. A single delta of 256 characters or more goes out immediately.
@@ -276,6 +283,7 @@ A remote provider may still bill for submitted work.
 | `fairness_key` | `string \| null` | no | `null` | Stable client or work-category name. It is trimmed and limited to 128 characters. Requests without a key share one queue. |
 | `prompt_cache_key` | `string \| null` | no | `null` | Stable conversation or task key used as a remote prompt-cache hint. It is forwarded only when the selected remote model opts in. It does not replace `messages`. |
 | `stream` | `boolean` | no | `false` | `false` returns one JSON response; `true` returns SSE events. |
+| `return_prompt_text` | `boolean` | no | `false` | Request the rendered prompt on an enabled local `vllm_serve` stream. Other requests ignore this option. |
 | `stream_batch_ms` | `int` | no | `0` | Buffer adjacent native SSE deltas for up to 100 ms. Set a value from `1` to `100` to opt in on `vllm_serve` or `openai_remote`. Nonzero requires `stream: true`. |
 | `thinking` | `"default" \| "enabled" \| "disabled"` | no | `"default"` | Request-level thinking override. Accepted values are advertised per model in `capabilities.thinking_modes`. |
 | `reasoning_effort` | `string \| null` | no | `null` | Provider-defined thinking level. Accepted values are advertised in `capabilities.reasoning_efforts`; a non-`none` effort enables thinking. |

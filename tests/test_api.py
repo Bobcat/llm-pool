@@ -52,6 +52,59 @@ class ApiTests(unittest.TestCase):
                     os.environ["LLM_POOL_SETTINGS_PATH"] = previous
         return TestClient(app)
 
+    def test_rendered_prompt_requires_both_opt_ins_and_stays_in_completion_metadata(self) -> None:
+        from app.engine.vllm_serve import VllmServeEngine
+
+        base = {"backend": "vllm_serve", "vllm_model": "/tmp/test-model", "prompt_format": "gemma4_template",
+                "vllm_serve_extra_args": ["--enable-auto-tool-choice", "--tool-call-parser", "gemma4"]}
+        verified = {**base, "vllm_serve_return_prompt_text": True}
+        models = {"local": verified, "other": base, "external": {**verified, "vllm_serve_host": "192.0.2.1"}}
+        prompt = "  <|turn>user\nCafé ☃\n<turn|>\n"
+        tool = {"type": "function", "function": {"name": "lookup", "description": "Read a number.",
+                                                "parameters": {"type": "object"}}}
+
+        def runtime(name, config):
+            return mock.Mock(remote_model=name, config=config, context_window=8192)
+
+        def stream(*args):
+            chunks = [
+                {"prompt_text": prompt, "choices": [{"delta": {"role": "assistant"}}]},
+                {"prompt_text": None, "choices": [{"delta": {"content": "OK"}, "finish_reason": "stop"}]},
+            ]
+            return BytesIO(("".join(f"data: {json.dumps(c)}\n\n" for c in chunks) + "data: [DONE]\n\n").encode())
+
+        with (
+            mock.patch.object(VllmServeEngine, "_build_runtime", side_effect=runtime),
+            mock.patch.object(VllmServeEngine, "_open_stream", side_effect=stream) as upstream,
+            self._create_client(json.dumps({"engine": {"models": models}})) as client,
+            self.assertLogs("uvicorn.error.llm_pool.metrics", level="INFO") as logs,
+        ):
+            catalog = client.get("/v1/admin/models").json()["models"]
+            self.assertEqual({m["name"]: m["definition"]["vllm_serve_return_prompt_text"] for m in catalog},
+                             {"local": True, "other": False, "external": True})
+            for name in models:
+                for tools in ([], [tool]):
+                    request = {"model": name, "stream": True, "input": "Hello", "instructions": "System",
+                               "tools": tools, "decoding": {"temperature": 0.3}}
+                    for options in ({}, {"return_prompt_text": False}, {"return_prompt_text": True}):
+                        enabled = name == "local" and options.get("return_prompt_text") is True
+                        response = client.post("/v1/responses", json={**request, **options})
+                        self.assertEqual(response.status_code, 200, response.text)
+                        self.assertIn("event: response.completed", response.text)
+                        self.assertEqual(response.text.count('"prompt_text"'), int(enabled))
+                        terminal = json.loads(response.text.splitlines()[-2].removeprefix("data: "))
+                        self.assertEqual(terminal["output_text"], "OK")
+                        self.assertEqual(terminal["metadata"].get("prompt_text"), prompt if enabled else None)
+                        payload = upstream.call_args.args[1]
+                        if not options:
+                            self.assertNotIn("return_prompt_text", payload)
+                            original = payload
+                        self.assertEqual(payload, {**original, "return_prompt_text": True} if enabled else original)
+            self.assertEqual(client.post("/v1/responses", json={**request, "return_prompt_text": "true"}).status_code, 422)
+            self.assertEqual(upstream.call_count, 18)
+        self.assertNotIn("prompt_text", str(logs.output))
+        self.assertNotIn("<|turn>", str(logs.output))
+
     def test_output_ceiling_is_advertised_and_enforced_before_dispatch(self) -> None:
         from app import engine as engine_module
         from app.schemas import EngineResult
