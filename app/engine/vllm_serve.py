@@ -184,11 +184,18 @@ class VllmServeEngine:
             "include_usage": True,
             "continuous_usage_stats": True,
         }
+        capture_prompt = (
+            request.stream and request.return_prompt_text and runtime.config.vllm_serve_return_prompt_text
+            and runtime.config.vllm_serve_host == "127.0.0.1"
+        )
+        if capture_prompt:
+            payload["return_prompt_text"] = True
 
         return stream_chat_completion(
             request, emit, cancellation,
             stream=self._open_stream(runtime, payload, cancellation),
             backend="vllm_serve",
+            capture_prompt=capture_prompt,
             context_window=runtime.context_window,
             extract_usage=self._extract_usage,
         )

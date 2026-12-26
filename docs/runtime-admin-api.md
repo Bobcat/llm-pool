@@ -29,6 +29,7 @@ Managed backend behavior:
 - [Core Concepts](#core-concepts)
 - [State Semantics](#state-semantics)
 - [Request Behavior By Runtime State](#request-behavior-by-runtime-state)
+  - [Rendered prompts](#rendered-prompts)
   - [Tool calls and reasoning](#tool-calls-and-reasoning)
   - [Model-specific sampling](#model-specific-sampling)
 - [TranslateGemma Request Notes](#translategemma-request-notes)
@@ -202,6 +203,27 @@ For Qwen 4 builds that implement the vLLM reasoning controls, configure
 `vllm_serve` requests. Other backends reject it with
 `400 response_format_unsupported`. Models advertise accepted formats through
 `capabilities.response_formats`.
+
+### Rendered prompts
+
+Before enabling prompt inspection, test the deployed vLLM build and chat
+template with synthetic messages, with and without tools. Send
+`return_prompt_text: true` on a streaming Chat Completions request.
+Check the first chunk's `prompt_text` for unexpected private content.
+Repeat this check when the build or template changes.
+
+For a verified deployment, set
+`engine.models.<name>.vllm_serve_return_prompt_text` to `true` in
+`config/local.json`. The default is `false`. This model definition field
+appears in `GET /v1/admin/models` and cannot be changed by a load override.
+Unload the model before reloading a changed definition.
+
+The pool forwards the flag only on a `vllm_serve` stream with
+`vllm_serve_host` set to `127.0.0.1` and both the model setting and
+the client's `return_prompt_text` enabled. Only the first chunk can
+supply `response.completed.metadata.prompt_text`. Missing, empty,
+invalid or oversized strings (over 2 MiB in UTF-8) leave the field
+absent. The pool preserves whitespace and never retries to obtain a prompt.
 
 ### Tool calls and reasoning
 

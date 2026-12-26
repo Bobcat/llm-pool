@@ -173,6 +173,9 @@ class ResponseRequest(BaseModel):
     allow_remote: bool = False
     prompt_cache_key: str | None = Field(default=None, min_length=1)
     stream: bool = False
+    return_prompt_text: bool = Field(
+        default=False, strict=True, description="Request the rendered prompt on a verified local vLLM stream.",
+    )
     stream_batch_ms: int = Field(
         default=0, ge=0, le=100,
         description="Maximum wait to combine consecutive text deltas after the first delta. Zero disables batching.",

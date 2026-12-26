@@ -226,6 +226,7 @@ _BACKEND_MODEL_DEFINITION_FIELDS = {
         "vllm_num_speculative_tokens",
         "vllm_serve_binary",
         "vllm_serve_host",
+        "vllm_serve_return_prompt_text",
         "vllm_serve_port",
         "vllm_serve_model_alias",
         "vllm_serve_timeout_s",

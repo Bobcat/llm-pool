@@ -132,6 +132,7 @@ class ModelSettings:
     vllm_num_speculative_tokens: int = 1
     vllm_serve_binary: str = "vllm"
     vllm_serve_host: str = "127.0.0.1"
+    vllm_serve_return_prompt_text: bool = False
     vllm_serve_port: int | None = None
     vllm_serve_model_alias: str | None = None
     vllm_serve_timeout_s: float = 120.0
@@ -523,6 +524,9 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
                 or "127.0.0.1"
             ),
             vllm_serve_port=_coerce_optional_positive_int(model_payload.get("vllm_serve_port")),
+            vllm_serve_return_prompt_text=_coerce_optional_bool(
+                model_payload.get("vllm_serve_return_prompt_text"), f"engine.models.{model_name}.vllm_serve_return_prompt_text",
+            ) is True,
             vllm_serve_model_alias=_coerce_optional_str(model_payload.get("vllm_serve_model_alias")),
             vllm_serve_timeout_s=float(model_payload.get("vllm_serve_timeout_s", 120.0)),
             vllm_serve_start_timeout_s=float(model_payload.get("vllm_serve_start_timeout_s", 300.0)),
