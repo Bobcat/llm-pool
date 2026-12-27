@@ -89,6 +89,33 @@ class RemoteStreamingTests(unittest.TestCase):
         self.assertEqual(observed[0], observed[1])
         self.assertNotIn("return_prompt_text", observed[1])
 
+    def test_tool_choice_none_keeps_remote_definitions_and_reasoning(self):
+        requests = []
+
+        def serve(handler, body):
+            requests.append(body)
+            handler.send_response(200)
+            handler.end_headers()
+            handler.wfile.write(sse(choice("stop", content="OK"), b"[DONE]"))
+
+        with provider(serve) as url:
+            engine = self.engine(url)
+            for mode in ("auto", "none"):
+                request = ResponseRequest(
+                    model="chat", allow_remote=True, stream=True, tool_choice=mode,
+                    tools=[{"function": {"name": "find", "description": "Find", "parameters": {}}}],
+                    messages=[{"role": "user", "content": "Search"},
+                              {"role": "assistant", "reasoning_content": "Check", "content": "Searching",
+                               "tool_calls": [{"id": "a", "function": {"name": "find", "arguments": "{}"}}]},
+                              {"role": "tool", "tool_call_id": "a", "content": "OK"}],
+                )
+                engine.stream(request, lambda event: True, CancellationToken())
+        auto, closed = requests
+        self.assertNotIn("tool_choice", auto)
+        self.assertEqual(closed, {**auto, "tool_choice": "none"})
+        self.assertEqual(closed["tools"][0]["function"]["name"], "find")
+        self.assertEqual(closed["messages"][-2]["reasoning_content"], "Check")
+
     def test_receives_reasoning_and_text_before_provider_can_finish(self):
         observed = {}
         events = []

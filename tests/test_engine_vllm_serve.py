@@ -366,10 +366,13 @@ class VllmServeEngineTests(unittest.TestCase):
             "type": "function",
             "function": {"name": "search", "description": "Search", "parameters": {}},
         }
+        with self.assertRaisesRegex(ValueError, "tool_choice"):
+            ResponseRequest(model="gemma4", input="Hello", tools=[definition], tool_choice="required")
         for options, tools in (
             ({}, [definition]),
             ({"parallel_tool_calls": False}, [definition]),
-            ({"parallel_tool_calls": True}, []),
+            ({"tool_choice": "none"}, [definition]),
+            ({"parallel_tool_calls": True, "tool_choice": "none"}, []),
         ):
             with self.subTest(options=options, has_tools=bool(tools)):
                 request = ResponseRequest(model="gemma4", input="Hello", stream=True, tools=tools, **options)
@@ -383,6 +386,8 @@ class VllmServeEngineTests(unittest.TestCase):
 
                 payload = captured["payload"]
                 if tools:
+                    self.assertEqual(payload["tools"], tools)
+                    self.assertEqual(payload["tool_choice"], options.get("tool_choice", "auto"))
                     self.assertIs(payload["parallel_tool_calls"], False)
                 else:
                     self.assertTrue({"tools", "tool_choice", "parallel_tool_calls"}.isdisjoint(payload))
@@ -497,15 +502,20 @@ class VllmServeEngineTests(unittest.TestCase):
         self.assertEqual("".join(deltas), result.text)
         self.assertEqual(result.text, "Hello \nworld")
 
-    def test_stream_reasoning_only_matches_non_streaming_acceptance_rule(self) -> None:
+    def test_stream_reasoning_only_allows_thinking_limit_or_closed_tools(self) -> None:
+        tools = [{"function": {"name": "find", "description": "Find", "parameters": {}}}]
         cases = (
-            ("enabled", "length", False),
-            ("enabled", "stop", True),
-            ("default", "length", True),
-            ("default", "stop", True),
+            ("enabled", "length", [], "auto", False),
+            ("enabled", "stop", [], "auto", True),
+            ("default", "length", [], "auto", True),
+            ("default", "stop", [], "auto", True),
+            ("enabled", "stop", tools, "auto", True),
+            ("enabled", "stop", tools, "none", False),
+            ("enabled", "stop", [], "none", True),
+            ("enabled", "content_filter", tools, "none", True),
         )
-        for thinking, finish_reason, should_raise in cases:
-            with self.subTest(thinking=thinking, finish_reason=finish_reason):
+        for thinking, finish_reason, definitions, choice, should_raise in cases:
+            with self.subTest(thinking=thinking, finish_reason=finish_reason, tools=bool(definitions), choice=choice):
                 engine = self._engine()
                 upstream = FakeStreamingResponse(
                     [
@@ -525,6 +535,8 @@ class VllmServeEngineTests(unittest.TestCase):
                     input="Hello",
                     stream=True,
                     thinking=thinking,
+                    tools=definitions,
+                    tool_choice=choice,
                 )
                 patch = mock.patch.object(
                     engine,
