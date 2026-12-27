@@ -40,7 +40,11 @@ Verwijder het lokale profiel voor Gemma 4 12B EXL3, `app/engine/exllamav3.py` en
 
 Stel vóór het verwijderen van de eerste laadoptie `extra="forbid"` in op `AdminLoadRequest`. Zo wijst de beheer-API ook onbekende opties van scripts en opgeslagen aanvragen af. Documenteer het verschil tussen een onbekend veld (HTTP 422) en een bekende optie voor een verkeerde backend (HTTP 400).
 
+Valideer in `load_model` de laadopties met `_apply_load_override` binnen `_state_lock` vóór je de modelstatus wijzigt. Zet pas daarna de status op `loading`, wis `last_error` en sla `load_override` op. Nu kan een model na HTTP 400 op `loading` blijven staan.
+
 **Controle** — de beheer-API toont geen ExLlama-opties meer. Test dat `exllama_cache_size` op een ongeladen model HTTP 422 geeft en de laadfunctie niet aanroept. Herhaal dit met een geldige optie erbij en controleer dat het model ongeladen blijft. Controleer ook een geldige aanvraag en laden en ontladen zonder ExLlama-import.
+
+Stuur via de beheer-API `llama_server_n_ctx` naar een ongeladen `vllm_serve`-testmodel. Verwacht HTTP 400 (`invalid_load_request`), de status `unloaded` en geen gestarte engine. Laad daarna hetzelfde model zonder opties. Controleer dat de testengine precies één keer start en de status `loaded` wordt.
 
 ### 3. Verwijder de ingebouwde llama.cpp-adapter
 
@@ -66,11 +70,12 @@ Verwijder `_native_stop_strings`, `_merge_stop_strings` en `_empty_cuda_allocato
 
 Gebruik de worktree en een vrije poort op `127.0.0.1`. Een ander poortnummer is op zichzelf onvoldoende. **Gebruik voor de testinstantie nooit `restart-llm-pool.sh` of `stop-llm-pool.sh`.** Het eerste script kan de productie-unit herstarten. Het tweede kan alle `VLLM::EngineCore`-processen op de host stoppen.
 
-1. Zet `LLM_POOL_SETTINGS_PATH` expliciet op de kandidaatversie van `settings.json` en `LLM_POOL_LOCAL_SETTINGS_PATH` op een afgeschermde testkopie van de bijgewerkte lokale overrides. Controleer eerst de verwachte profielen en opstartkeuzes zonder een engine te bouwen.
-2. Geef in de testkopie **elk** samengevoegd profiel `enabled: false`, ook profielen die alleen in het basisbestand staan. Controleer vóór het importeren van `app.main` met `load_settings()` dat het aantal ingeschakelde modellen nul is. Zo start er geen tweede Gemma op dezelfde GPU.
-3. Start Uvicorn rechtstreeks vanuit de worktree met de gekozen interpreter, één worker en de vrije lokale poort. Bewaar de PID van dit proces. Controleer via de eigen `GET /v1/admin/models` dat alle 22 profielen na fase 4 aanwezig en ongeladen zijn. Gebruik voor eerdere fasen de aantallen uit fase 0.
-4. Gebruik simulaties voor externe providers. Test lokale modellen één voor één en alleen bij voldoende vrije VRAM. Gebruik ook voor de modelservers vrije poorten op loopback. Ontlaad elk testmodel via de testinstantie voordat het volgende start. Laat productiemodellen ongemoeid.
-5. Stop de testinstantie met `SIGTERM` op de eigen PID nadat je proces en werkmap hebt gecontroleerd. Wacht tot de bijbehorende subprocessen afsluiten. Controleer dat de productie-unit en de eerder geladen modellen ongewijzigd zijn.
+1. Zet `LLM_POOL_SETTINGS_PATH` expliciet op de kandidaatversie van `settings.json` en `LLM_POOL_LOCAL_SETTINGS_PATH` op een afgeschermde testkopie van de bijgewerkte lokale overrides. Controleer of beide bestanden bestaan.
+2. Voer de controles vanuit de worktree uit met `python -c` of `python -m`. Gebruik dezelfde interpreter en omgevingsvariabelen als voor Uvicorn. Controleer met `Path.resolve()` of `app.__file__` en `app.config.__file__` naar `app/__init__.py` en `app/config.py` in deze worktree wijzen. Een editable install kan naar de productiecode verwijzen.
+3. Controleer met `load_settings()` de verwachte profielen en opstartkeuzes. Geef daarna in de testkopie **elk** samengevoegd profiel `enabled: false`, ook profielen die alleen in het basisbestand staan. Lees de instellingen opnieuw in vóór je `app.main` importeert. Ga alleen door als alle verwachte profielen aanwezig zijn en er nul zijn ingeschakeld. Bij een ontbrekend lokaal bestand kan de lader ongemerkt alleen de basisprofielen teruggeven.
+4. Start Uvicorn rechtstreeks vanuit de worktree met de gekozen interpreter, één worker en de vrije lokale poort. Bewaar de PID van dit proces. Controleer via de eigen `GET /v1/admin/models` dat alle 22 profielen na fase 4 aanwezig en ongeladen zijn. Gebruik voor eerdere fasen de aantallen uit fase 0.
+5. Gebruik simulaties voor externe providers. Test lokale modellen één voor één en alleen bij voldoende vrije VRAM. Gebruik ook voor de modelservers vrije poorten op loopback. Ontlaad elk testmodel via de testinstantie voordat het volgende start. Laat productiemodellen ongemoeid.
+6. Stop de testinstantie met `SIGTERM` op de eigen PID nadat je proces en werkmap hebt gecontroleerd. Wacht tot de bijbehorende subprocessen afsluiten. Controleer dat de productie-unit en de eerder geladen modellen ongewijzigd zijn.
 
 #### Ingebruikname en herstel
 
@@ -86,7 +91,7 @@ Controleer per pad of een ander profiel, een andere worktree, een project of een
 
 De elf kandidaten zijn acht GGUF-modellen (80,1 GB), Phi-4 CT2 (9,1 GB), Gemma EXL3 (8,4 GB) en JoyCaption (17,0 GB). JoyCaption staat buiten de gewone modelmap. Zonder JoyCaption is de besparing **97,6 GB**. De twee gedeelde Gemma NVFP4-checkpoints van NVIDIA en Red Hat blijven staan (35,3 GB samen).
 
-Verwijder na akkoord alleen de bevestigde bestanden en meet de vrije ruimte opnieuw. **Volledig herstel na verwijdering** vereist dat je eerst de ontbrekende gewichten terugzet en verifieert. Herstel pas daarna de oude code, unit en configuraties met de oorspronkelijke profielen.
+Verwijder na akkoord alleen de bevestigde bestanden en meet de vrije ruimte opnieuw. **Volledig herstel na verwijdering** vereist dat je eerst de ontbrekende gewichten terugzet en verifieert. Is de oude `.venv` in fase 7 verwijderd, bouw die dan ook opnieuw op met de daar vastgelegde pakketversies. Herstel daarna de oude code, unit en configuraties met de oorspronkelijke profielen en controleer de herstart.
 
 ### 7. Verklein de Python-omgeving van llm-pool
 
@@ -96,15 +101,17 @@ Controleer de basiscatalogus afzonderlijk en daarna de samengevoegde instellinge
 - Geef `llama_server` via `llama_server_library_path` toegang tot de juiste CUDA-bibliotheken buiten de projectomgeving.
 - Verwijder `.venv/bin` uit de `PATH` van MinerU en PaddleOCR zodra hun eigen runtime alle benodigde programma’s levert.
 
-Bouw naast de bestaande `.venv` een schone serviceomgeving met de afhankelijkheden uit `pyproject.toml`. Test het opstarten zonder PyTorch, vLLM, CTranslate2, `llama-cpp-python`, ExLlamaV3 en Transformers. Gebruik voor de tests een aparte omgeving met dezelfde servicepakketten plus `httpx` voor FastAPI `TestClient`. Vergelijk de aantallen met de geaccepteerde tests na fase 4. De eerste review telde vóór de migratie 349 tests, waarvan 42 API-tests. Noteer na fase 4 de dan verwachte aantallen voor de hele suite en de API-tests afzonderlijk. Onderzoek onverklaarde verschillen en los importfouten op voordat je doorgaat.
+Bouw naast de bestaande `.venv` een schone serviceomgeving met de afhankelijkheden uit `pyproject.toml`. Test het opstarten zonder PyTorch, vLLM, CTranslate2, `llama-cpp-python`, ExLlamaV3 en Transformers. Gebruik voor de tests een aparte omgeving met dezelfde servicepakketten plus de HTTP-client die de geïnstalleerde Starlette-versie voor `TestClient` vereist (`httpx2` of `httpx`). Vergelijk de aantallen met de geaccepteerde tests na fase 4. De eerste review telde vóór de migratie 349 tests, waarvan 42 API-tests. Noteer na fase 4 de dan verwachte aantallen voor de hele suite en de API-tests afzonderlijk. Onderzoek onverklaarde verschillen en los importfouten op voordat je doorgaat.
 
 **Controle** — test de vijf profielen volgens de isolatieregels van fase 5. Test beide Gemma-profielen ook met de basisconfiguratie en een testbestand dat uitsluitend `enabled: false` voor alle basisprofielen instelt. Verwacht in die proef 19 profielen. Controleer per profiel laden, een representatieve aanvraag en ontladen.
 
-Stel de nieuwe interpreter in voor `ExecStart` in `deploy/systemd/llm-pool.service`. Controleer bij handmatig starten ook `LLM_POOL_PYTHON` in `restart-llm-pool.sh`. Zonder override kiest dat script `.venv/bin/python`. Voer bij een gewijzigde unit vóór de herstart `systemctl --user daemon-reload` uit. Controleer na de herstart de werkelijk gebruikte interpreter en de 22 profielen.
+Stel de nieuwe interpreter in voor `ExecStart` in `deploy/systemd/llm-pool.service`. Exporteer bij een handmatige productiestart `LLM_POOL_PYTHON` in de shell vóór je `restart-llm-pool.sh` aanroept. Het script kiest de interpreter (standaard `.venv/bin/python`) en leest pas daarna het omgevingsbestand van de service. Voer bij een gewijzigde unit vóór de herstart `systemctl --user daemon-reload` uit. Controleer na de herstart de werkelijk gebruikte interpreter en de 22 profielen.
 
 **Herstel** — bewaar de vorige omgeving en het geaccepteerde herstelpunt uit fase 5. Herstel bij fouten die omgeving, code, unit en configuraties met 22 profielen. Behoud latere, onafhankelijke lokale wijzigingen. Voer opnieuw `systemctl --user daemon-reload` uit bij herstel van de unit en controleer de herstart.
 
-Verwijder de oude omgeving pas na akkoord. De huidige `.venv` beslaat 9,5 GB. Trek de ruimte voor de nieuwe omgeving en extra runtimes af van de vrijgekomen ruimte. Deze nettowinst valt buiten de 114,6 GB aan modelbestanden.
+Leg vóór verwijdering van de oude `.venv` de Python-versie, alle geïnstalleerde pakketversies en de bronnen van de gebruikte wheels vast. Bewaar dit overzicht afgeschermd buiten Git, zonder inloggegevens. `pyproject.toml` vermeldt niet alle afhankelijkheden van de oude adapters. Controleer of je de omgeving met deze gegevens kunt herstellen. Bewaar de oude omgeving tot herstel mogelijk is en de verwijdering is goedgekeurd.
+
+De huidige `.venv` beslaat 9,5 GB. Trek de ruimte voor de nieuwe omgeving en extra runtimes af van de vrijgekomen ruimte. Deze nettowinst valt buiten de 114,6 GB aan modelbestanden.
 
 ## Geschatte LOC-besparing per fase
 
@@ -122,13 +129,20 @@ Verwijder de oude omgeving pas na akkoord. De huidige `.venv` beslaat 9,5 GB. Tr
 
 De telling op `main` bij `6fdf6b5` omvat 12.019 fysieke Python-regels in `app/` en 13.389 in `tests/`, inclusief witregels en commentaar. De schatting komt uit op **20,7% van de servicecode**, **18,4–19,6% van de tests** en **19,5–20,2% van alle Python-regels**. JSON, documentatie en deploymentbestanden vallen buiten de telling.
 
-De vier adapters beslaan 1.949 regels. Hun eigen tests en de vLLM-smoketest beslaan 1.758 regels. De rest is geschat op basis van blokken in gedeelde bestanden. Gedeelde functies tellen pas mee zodra de laatste gebruiker ervan verdwijnt. De bandbreedte hangt vooral af van hoeveel bestaande tests voor de router en de beheer-API kunnen worden hergebruikt.
+De vier adapters beslaan 1.949 regels. Hun eigen tests en de vLLM-smoketest beslaan 1.758 regels. De rest is geschat op basis van blokken in gedeelde bestanden. Gedeelde functies tellen pas mee zodra de laatste gebruiker ervan verdwijnt. De bandbreedte hangt vooral af van hoeveel bestaande tests voor de router en de beheer-API kunnen worden hergebruikt. De schattingen dateren van vóór het besluit om `beam_size` en de twee taalvelden te schrappen. Ook de extra validatie en regressietests kunnen de nettobesparing veranderen.
 
 In een simulatie met de bestaande configuratielader bleven de instellingen van de resterende profielen per fase gelijk op de behouden velden. De samengevoegde testcatalogus na fase 4 bevatte 22 profielen met nul automatische starts. De controles met draaiende modellen volgen tijdens de uitvoering.
 
 ## Gemeten LOC per fase
 
-Houd de uitgangsmeting en de schattingen vast. Tel op de beoordeelde commit alle fysieke regels van de door Git gevolgde Python-bestanden in `app/` en `tests/`, inclusief witregels en commentaar. Gebruik dezelfde telwijze als bij de schattingen.
+Houd de uitgangsmeting en de schattingen vast. Tel op de beoordeelde commit alle fysieke regels van de door Git gevolgde Python-bestanden in `app/` en `tests/`, inclusief witregels en commentaar. Voer vanuit de hoofdmap van de repository de volgende telling uit voor service, tests en totaal. Stel `rev` voor elke fase in op de beoordeelde commit.
+
+```sh
+rev=6fdf6b50027058ba7e8576867817179e1bde577f
+git grep -h '^' "$rev" -- 'app/*.py' | wc -l
+git grep -h '^' "$rev" -- 'tests/*.py' | wc -l
+git grep -h '^' "$rev" -- 'app/*.py' 'tests/*.py' | wc -l
+```
 
 Vul na goedkeuring van een fase de nieuwe totalen in met de nettoverandering sinds de vorige meting tussen haakjes. Gebruik een minteken voor afname, een plusteken voor groei en `(0)` bij een ongewijzigd aantal. Laat open fasen leeg. Link de beoordeelde commits, inclusief reviewcorrecties. Noteer wijzigingen buiten de migratie apart zodat ze de vergelijking met de schatting niet vertekenen.
 
