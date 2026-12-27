@@ -115,6 +115,7 @@ _COMMON_MODEL_DEFINITION_FIELDS = (
     "target_inflight",
     "reasoning_efforts",
     "reasoning_default",
+    "tool_loop_reasoning",
     "recommended_decoding",
 )
 

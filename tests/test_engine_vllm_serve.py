@@ -1177,6 +1177,28 @@ class VllmServeEngineTests(unittest.TestCase):
         self.assertEqual(payload(nemotron, thinking="enabled"), {"enable_thinking": True})
         self.assertEqual(payload(nemotron, thinking="disabled"), {"enable_thinking": False})
 
+    def test_muse_glimmer_15_uses_native_effort_and_dflash(self) -> None:
+        from app.config import DEFAULT_SETTINGS_PATH, load_settings
+
+        name = "muse-glimmer-1.5-30b-nvfp4-vllm-serve"
+        profile = load_settings(DEFAULT_SETTINGS_PATH).engine.models[name]
+        self.assertEqual(profile.reasoning_efforts, ("low", "medium", "high", "xhigh"))
+        self.assertEqual(profile.reasoning_default, "xhigh")
+        self.assertEqual(profile.vllm_speculative_method, "dflash")
+        self.assertEqual(profile.vllm_speculative_model, profile.vllm_model + "-assistant")
+        self.assertEqual(profile.vllm_num_speculative_tokens, 15)
+
+        engine = self._engine()
+        for effort in profile.reasoning_efforts:
+            request = ResponseRequest(model=name, input="Hello", reasoning_effort=effort)
+            payload = engine._chat_completions_payload(
+                runtime=mock.Mock(remote_model=name, config=profile),
+                request=request,
+                decoding=engine._resolve_decoding(request.decoding),
+            )
+            self.assertEqual(payload["reasoning_effort"], effort)
+            self.assertNotIn("chat_template_kwargs", payload)
+
     def test_qwen_reasoning_effort_and_presence_penalty_are_opt_in(self) -> None:
         engine = vllm_serve_module.VllmServeEngine.__new__(
             vllm_serve_module.VllmServeEngine

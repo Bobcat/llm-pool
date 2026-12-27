@@ -6,6 +6,7 @@ import json
 import math
 import os
 from pathlib import Path
+from typing import Literal, get_args
 
 from pydantic import BaseModel, Field
 
@@ -14,6 +15,7 @@ from app.limits import DEFAULT_MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS, MAX_THINKIN
 DEFAULT_SETTINGS_PATH = Path(__file__).resolve().parents[1] / "config" / "settings.json"
 DEFAULT_LOCAL_SETTINGS_PATH = Path(__file__).resolve().parents[1] / "config" / "local.json"
 _GGUF_FLASH_ATTN_ALLOWED_VALUES = ("on", "off", "auto")
+ToolLoopReasoning = Literal["always", "except_when_closed", "never"]
 
 
 @dataclass(frozen=True)
@@ -86,6 +88,7 @@ class ModelSettings:
     remote_fixed_sampling: bool = False
     reasoning_efforts: tuple[str, ...] = ()
     reasoning_default: str | None = None
+    tool_loop_reasoning: ToolLoopReasoning = "always"
     recommended_decoding: dict[str, dict[str, float | int]] = field(default_factory=dict)
     max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
     thinking_token_budget_max: int | None = None
@@ -330,6 +333,9 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
         reasoning_default = model_payload.get("reasoning_default")
         if reasoning_default is not None and reasoning_default not in reasoning_efforts:
             raise ValueError(f"engine.models.{model_name}.reasoning_default must be in reasoning_efforts")
+        tool_loop_reasoning = model_payload.get("tool_loop_reasoning", "always")
+        if tool_loop_reasoning not in get_args(ToolLoopReasoning):
+            raise ValueError(f"engine.models.{model_name}.tool_loop_reasoning must be always, except_when_closed or never")
         recommended_decoding = _recommended_decoding(
             model_payload.get("recommended_decoding", {}), resolved_backend, reasoning_efforts, model_name
         )
@@ -443,6 +449,7 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             remote_fixed_sampling=bool(fixed_sampling),
             reasoning_efforts=reasoning_efforts,
             reasoning_default=reasoning_default,
+            tool_loop_reasoning=tool_loop_reasoning,
             recommended_decoding=recommended_decoding,
             max_output_tokens=max_output_tokens,
             thinking_token_budget_max=thinking_token_budget_max,

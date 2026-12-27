@@ -461,14 +461,35 @@ A request to a model without tool support returns HTTP 400 with `tools_unsupport
 
 When `response.completed` contains `tool_calls`, append one `assistant` message
 to `messages`. Copy `output_text` to `content`, even when empty, and include
-the entire `tool_calls` array. If `reasoning_text` is a string, copy it
-once to `reasoning_content` on that message. It already includes the streamed
-reasoning deltas.
+the entire `tool_calls` array. Append one `tool` message per call with the
+matching `tool_call_id` and the result as string `content`. Keep these messages
+in every subsequent request for this user turn. Include `tools` only if the
+model may call another tool.
 
-Append one `tool` message per call with the matching `tool_call_id` and the
-result as string `content`. Keep all steps from the current turn in each
-subsequent streaming request. Include `tools` only if the model may call
-another tool. Replayed reasoning counts toward the context limit.
+The model setting `tool_loop_reasoning` tells clients when to include earlier
+reasoning in the same turn. Read it from `capabilities.tool_loop_reasoning`
+on `GET /v1/admin/models`. The client knows when it has closed the tools
+and applies the setting when building each request.
+
+| Setting | While any tool is available | After the client closes all tools |
+| --- | --- | --- |
+| `always` (default) | Include | Include |
+| `except_when_closed` | Include | Omit |
+| `never` | Omit | Omit |
+
+To include reasoning, copy each assistant reply's `response.completed.reasoning_text`
+once to `reasoning_content` when it is a string. It already includes the
+streamed deltas. Replayed reasoning counts toward the context limit.
+The model can still think on every request under all three settings.
+
+[Google recommends keeping Gemma 4's thoughts with tool calls](https://huggingface.co/google/gemma-4-26B-A4B-it#3-multi-turn-conversations).
+The 26B A4B NVIDIA NVFP4 profile uses `never` because Gemma often failed
+to finish after losing access to a tool in an OmniChat trial with thinking
+enabled on vLLM 0.35.0. In 72 turns per setting, Gemma gave a correct answer
+or explained a failure honestly 38 times with `always`, 53 with
+`except_when_closed` and 52 with `never`. We chose `never` for the lower
+tool call count (184 versus 202 with `except_when_closed`) and lower token
+use across the 37 tasks Gemma solved under all three settings.
 
 DeepSeek expects reasoning from every previous assistant reply when thinking is
 on and the request includes tools. Copy each reply's
@@ -503,6 +524,7 @@ Common model fields:
 - `enable_thinking`
 - `reasoning_efforts`
 - `reasoning_default`
+- `tool_loop_reasoning`
 - `recommended_decoding`
 - `enabled`
 - `replicas`
@@ -913,8 +935,9 @@ Notes:
 - `vllm_speculative_method`, `vllm_speculative_model`, `vllm_speculative_moe_backend`, `vllm_speculative_attention_backend`, and `vllm_num_speculative_tokens` are serialized into `--speculative-config`.
 - For Gemma 4 MTP, `vllm_speculative_method: "mtp"` means `vllm_speculative_model` is the Gemma 4 assistant checkpoint passed through vLLM's `model` key; it is not generic `method: "draft_model"` speculation.
 - For Qwen 3.6 NVFP4 MTP, `vllm_speculative_method: "mtp"` uses the target model's own MTP path; configure the speculative MoE and attention backends instead of a separate draft-model checkpoint.
-- Do not mix the vLLM speculative methods: `draft_model`, `mlp_speculator`, and `mtp` are separate paths with different compatible checkpoints and different performance behavior.
-- `vllm_num_speculative_tokens` is the MTP speculative depth. It is conceptually close to a draft-token count, but it should be tuned separately from llama.cpp `--spec-draft-n-max`; vLLM's documented safe starting point is `1`, while this local Gemma 4 NVFP4 vision benchmark currently uses `8`.
+- For Muse Glimmer 1.5, set `vllm_speculative_method` to `dflash` and `vllm_speculative_model` to the matching DFlash-2 assistant checkpoint. The profile requests 15 draft tokens per step.
+- Choose a compatible checkpoint for each speculative method (`draft_model`, `mlp_speculator`, `mtp` or `dflash`).
+- For MTP, start `vllm_num_speculative_tokens` at 1 and tune it separately from llama.cpp's `--spec-draft-n-max`. The Gemma 4 example above uses 8.
 - The directory containing `vllm_serve_binary` is prepended to `PATH`, so subprocess helpers use the same isolated runtime.
 - `vllm_serve_library_path` is prepended to `LD_LIBRARY_PATH` for the subprocess.
 - `vllm_serve_extra_args` is an escape hatch for upstream CLI flags that are model-specific but should still live in config.

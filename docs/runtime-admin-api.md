@@ -190,10 +190,13 @@ writes its structure in them needs (MinerU's table tokens). Other backends
 return `400 skip_special_tokens_unsupported`. Omit the field to keep vLLM's
 default, which drops them.
 
-The Muse Glimmer profile accepts `low`, `medium`, `high` and `xhigh` through
-`reasoning_effort`. The pool passes that value to the template as
-`reasoning_strength`. The template defaults to `high`. Nemotron 3.5 Lightning
-uses `thinking` to switch reasoning on or off and defaults to enabled.
+Both Muse Glimmer profiles accept `low`, `medium`, `high` and `xhigh` through
+`reasoning_effort`. Muse Glimmer 1.5 defaults to `xhigh` and reads the field
+directly. The original Muse Glimmer defaults to `high`. Its template expects
+the pool to pass the value as `reasoning_strength`.
+
+Nemotron 3.5 Lightning uses `thinking` to switch reasoning on or off and
+defaults to enabled.
 
 For Qwen 4 builds that implement the vLLM reasoning controls, configure
 `reasoning_efforts` with the verified subset of `none`, `low`, `high`, and
@@ -231,12 +234,20 @@ Check `capabilities.tool_calling` on `GET /v1/admin/models`. Requests with
 tool definitions or tool history require `stream: true`, including the
 request for a final answer after the client stops offering tools.
 
-For each assistant message with tool calls, send the corresponding
-`response.completed.reasoning_text` in `messages[].reasoning_content` when
-available. The pool forwards this field as `reasoning` to `vllm_serve` and
-as `reasoning_content` to `openai_remote` models configured for tools.
-Clients decide whether to retain reasoning across user turns. See
-[Tool calling](../README.md#tool-calling) for message order and DeepSeek requirements.
+The client reads `capabilities.tool_loop_reasoning` and applies it to all
+earlier assistant messages with tool calls in the current user turn.
+
+- `always` (default) copies each string `response.completed.reasoning_text`, including an empty string, to `messages[].reasoning_content`.
+- `except_when_closed` does the same until the client closes all tools. It then omits every earlier `reasoning_content` field.
+- `never` omits those fields throughout the turn.
+
+Keep the assistant text, tool calls and results in all three cases. The
+pool forwards any supplied `reasoning_content` as `reasoning` to `vllm_serve`
+and as `reasoning_content` to `openai_remote` models configured for tools.
+The setting belongs to the model definition. Clients send only the resulting
+messages to `POST /v1/responses` and decide separately what to retain across
+user turns. See [Tool calling](../README.md#tool-calling) for message order
+and DeepSeek requirements.
 
 ### Model-specific sampling
 
@@ -395,6 +406,7 @@ Example response:
         "multi_turn": true,
         "ordered_system_messages": false,
         "tool_calling": false,
+        "tool_loop_reasoning": "always",
         "thinking_modes": ["default", "enabled", "disabled"],
         "reasoning_efforts": [],
         "reasoning_default": null,
@@ -407,6 +419,7 @@ Example response:
         "backend": "llama_cpp",
         "prompt_format": "gemma4_template",
         "enable_thinking": null,
+        "tool_loop_reasoning": "always",
         "enabled": true,
         "replicas": 3,
         "replica_max": 4,
@@ -443,6 +456,7 @@ Notes:
 - `capabilities.multi_turn` reports whether the model accepts a multi-turn `messages` array on `POST /v1/responses`; this is `true` for `llama_server`, `openai_remote`, `trtllm_serve`, `sglang_serve`, `vllm`, and `vllm_serve` models and for supported text-only `llama_cpp` chat prompt formats (`generic`, `mistral_template`, `qwen3_template`, `gemma4_template`), but remains `false` for `llama_cpp` `translategemma_template`
 - `capabilities.ordered_system_messages` indicates whether the model accepts system messages in their original positions in `messages`.
 - `capabilities.tool_calling` is true for `vllm_serve` with automatic tool choice and a tool parser, or for `openai_remote` with `remote_tool_calling` enabled.
+- `capabilities.tool_loop_reasoning` tells the client when to include [reasoning from earlier tool calls](#tool-calls-and-reasoning) in the same user turn.
 - `capabilities.thinking_modes` lists accepted values for request-level `thinking`; models without a safe per-request control report only `["default"]`, while supported vLLM Gemma4/Qwen3, `vllm_serve` Gemma4 and Nemotron 3.5 Lightning, TensorRT-LLM Gemma4, SGLang Gemma4, `llama_cpp` Gemma4, ExLlamaV3 Gemma4/Qwen3, CT2 Qwen3, and configured remote models report `["default", "enabled", "disabled"]`
 - `capabilities.reasoning_efforts` lists provider-defined values accepted by `reasoning_effort`; an empty list means the model has no such control
 - `capabilities.reasoning_default` gives the suggested initial selection. Configure `reasoning_default` with a value from `reasoning_efforts`. For an on/off control the pool derives the selection from the configured thinking switch. The value is `null` when no default is available. Clients send the selected value explicitly.
@@ -943,10 +957,10 @@ The operation updates the in-process model catalog. It does not load or unload a
 
 The reload is rejected with `409 settings_reload_conflict` when it would invalidate an active runtime. Conflicts include:
 
-- changing or removing a model that is `loading`, `loaded`, or `unloading`
+- removing a model or changing its runtime settings while it is `loading`, `loaded`, or `unloading`
 - changing `engine.decoding` or `engine.fairness` while a model is active
 
-Changing only `enabled` is safe because that field controls startup loading. The model still appears in `updated_models`. That list reports file-definition changes, not required runtime reloads. To change another field on a loaded model, unload it first and call the reload endpoint again.
+You can change `enabled`, `display`, and `tool_loop_reasoning` while a model stays loaded. The model appears in `updated_models`. The next `GET /v1/admin/models` returns the new policy in `capabilities.tool_loop_reasoning`. The `enabled` flag controls loading at startup.
 
 Service changes do not block a catalog reload. The response sets `service_restart_required` to `true` until the process restarts with those service settings. This applies to fields such as the bind address, port, and log level.
 
@@ -1120,7 +1134,7 @@ vLLM and vLLM Serve load override notes:
 - `vllm_kv_cache_memory_bytes` sets an absolute KV cache size in bytes. It is machine-independent and overrides `vllm_gpu_memory_utilization` for KV sizing. The `load_constraints` entry carries `unit: "bytes"` and `display_unit: "mib"` so the UI can present it in MiB.
 - Prefer keeping configured `vllm_gpu_memory_utilization` very low and controlling load-time cache budget with `vllm_kv_cache_memory_bytes`, otherwise vLLM may reserve most free VRAM.
 - `vllm_max_pixels` caps the vision-token budget per image for vision-language models; it is merged into the model's `vllm_mm_processor_kwargs` as `max_pixels`.
-- `vllm_speculative_method` selects the vLLM speculative path for this load, for example `mtp`, `draft_model`, or `mlp_speculator`. `null` disables the configured speculative path for that load.
+- `vllm_speculative_method` selects the speculative decoding method for this load. The Muse Glimmer 1.5 profile uses `dflash` with its DFlash-2 assistant and 15 draft tokens. Set the method to `null` to disable speculative decoding for one load.
 - `vllm_speculative_model` is the assistant/draft/speculator checkpoint or local path passed through vLLM's `speculative_config.model`. For Gemma 4 MTP this is the Gemma 4 assistant checkpoint, not a generic smaller draft model.
 - `vllm_speculative_moe_backend` maps to vLLM `speculative_config.moe_backend`. `null` clears the configured override for this load.
 - `vllm_speculative_attention_backend` maps to vLLM `speculative_config.attention_backend`. `null` clears the configured override for this load.
@@ -1299,6 +1313,7 @@ Example response:
     "multi_turn": true,
     "ordered_system_messages": false,
     "tool_calling": false,
+    "tool_loop_reasoning": "always",
     "thinking_modes": ["default", "enabled", "disabled"],
     "reasoning_efforts": [],
     "reasoning_default": null,
@@ -1311,6 +1326,7 @@ Example response:
     "backend": "llama_cpp",
     "prompt_format": "gemma4_template",
     "enable_thinking": null,
+    "tool_loop_reasoning": "always",
     "enabled": false,
     "replicas": 3,
     "replica_max": 4,

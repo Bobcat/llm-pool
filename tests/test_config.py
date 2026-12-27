@@ -40,6 +40,7 @@ class ConfigTests(unittest.TestCase):
         for name in (
             "nemotron-3.5-lightning-30b-a3b-nvfp4-vllm-serve",
             "muse-glimmer-30b-nvfp4-vllm-serve",
+            "muse-glimmer-1.5-30b-nvfp4-vllm-serve",
             "inkling-2-mini-vllm-serve",
             "qwen4-35b-a3b-nvfp4",
         ):
@@ -56,11 +57,22 @@ class ConfigTests(unittest.TestCase):
                 self.assertIn("--tool-call-parser", model.vllm_serve_extra_args)
                 self.assertNotIn("--max-num-seqs", model.vllm_serve_extra_args)
 
+    def test_only_the_tested_gemma_profile_omits_tool_loop_reasoning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(
+            os.environ, LLM_POOL_LOCAL_SETTINGS_PATH=str(Path(tmpdir) / "missing.json")
+        ):
+            models = load_settings(DEFAULT_SETTINGS_PATH).engine.models
+        overrides = {name: m.tool_loop_reasoning for name, m in models.items() if m.tool_loop_reasoning != "always"}
+        self.assertEqual(overrides, {"gemma-4-26b-a4b-it-nvidia-nvfp4-vllm-serve": "never"})
+
     def test_validate_recommended_decoding_and_reasoning_default(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "settings.json"
             for fields in (
                 {"reasoning_default": "not-listed"},
+                {"tool_loop_reasoning": "sometimes"},
+                {"tool_loop_reasoning": None},
+                {"tool_loop_reasoning": False},
                 {"max_output_tokens": True},
                 {"max_output_tokens": 0},
                 {"max_output_tokens": 8193},

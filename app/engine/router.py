@@ -663,6 +663,7 @@ class ModelRouterEngine:
             old_model,
             enabled=new_model.enabled,
             display=new_model.display,
+            tool_loop_reasoning=new_model.tool_loop_reasoning,
         )
         return old_with_new_metadata != new_model or old_backend != new_backend
 
@@ -788,6 +789,7 @@ class ModelRouterEngine:
                 "thinking_modes": thinking_modes,
                 "reasoning_efforts": list(model_settings.reasoning_efforts),
                 "reasoning_default": reasoning_default,
+                "tool_loop_reasoning": model_settings.tool_loop_reasoning,
                 "max_output_tokens": model_settings.max_output_tokens,
                 "thinking_token_budget": (
                     {"minimum": 1, "maximum": model_settings.thinking_token_budget_max}

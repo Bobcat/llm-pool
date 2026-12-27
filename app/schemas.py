@@ -14,7 +14,7 @@ from pydantic import Field
 from pydantic import field_validator
 from pydantic import model_validator
 
-from app.config import ModelDisplay, SamplingParams
+from app.config import ModelDisplay, SamplingParams, ToolLoopReasoning
 from app.limits import DEFAULT_MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS, MAX_THINKING_TOKENS
 
 
@@ -410,6 +410,7 @@ class ModelCapabilities(BaseModel):
     multi_turn: bool = False
     ordered_system_messages: bool = False
     tool_calling: bool = False
+    tool_loop_reasoning: ToolLoopReasoning = "always"
     thinking_modes: list[ThinkingMode] = Field(default_factory=lambda: ["default"])
     reasoning_efforts: list[str] = Field(default_factory=list)
     reasoning_default: str | None = None

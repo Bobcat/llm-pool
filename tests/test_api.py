@@ -191,6 +191,8 @@ class ApiTests(unittest.TestCase):
             }.items()
         }
         models["stub"] = {"backend": "stub", "model_path": "/tmp/test-model"}
+        models["tools"]["tool_loop_reasoning"] = "except_when_closed"
+        models["alias-enabled"]["tool_loop_reasoning"] = "never"
         models["parser-only"]["ordered_system_messages"] = False
         settings = json.dumps({"engine": {"backend": "stub", "models": models}})
         messages = [
@@ -215,6 +217,10 @@ class ApiTests(unittest.TestCase):
                     for model in catalog
                 }
                 ordered = {model["name"]: model["capabilities"]["ordered_system_messages"] for model in catalog}
+                for item in catalog:
+                    expected = models[item["name"]].get("tool_loop_reasoning", "always")
+                    self.assertEqual(item["capabilities"]["tool_loop_reasoning"], expected)
+                    self.assertEqual(item["definition"]["tool_loop_reasoning"], expected)
                 self.assertTrue(ordered["tools"])
                 self.assertFalse(ordered["parser-only"])
                 response = client.post("/v1/responses", json={"model": "parser-only", "messages": messages})
@@ -1117,6 +1123,37 @@ class ApiTests(unittest.TestCase):
             updated, = client.get("/v1/admin/models").json()["models"]
             self.assertEqual(updated, {**initial, "display": model["display"]})
             self.assertEqual(client.get("/v1/models").json(), {"models": ["test-model"]})
+
+    def test_admin_settings_reload_updates_tool_loop_reasoning_without_restarting_model(self) -> None:
+        from app.engine.vllm_serve import VllmServeEngine
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "settings.json"
+            model = {
+                "backend": "vllm_serve", "vllm_model": "/tmp/test-model", "enabled": True,
+                "vllm_serve_extra_args": ["--enable-auto-tool-choice", "--tool-call-parser", "gemma4"],
+            }
+            config = {"engine": {"models": {"test-model": model}}}
+            path.write_text(json.dumps(config), encoding="utf-8")
+            runtime = mock.Mock(context_window=8192)
+            sys.modules.pop("app.main", None)
+            with (
+                mock.patch.dict(os.environ, LLM_POOL_SETTINGS_PATH=str(path)),
+                mock.patch.object(VllmServeEngine, "_build_runtime", return_value=runtime) as build,
+                TestClient(importlib.import_module("app.main").app) as client,
+            ):
+                for policy in ("never", "except_when_closed", "always"):
+                    model["tool_loop_reasoning"] = policy
+                    path.write_text(json.dumps(config), encoding="utf-8")
+                    response = client.post("/v1/admin/settings/reload")
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(response.json()["updated_models"], ["test-model"])
+                    entry, = client.get("/v1/admin/models").json()["models"]
+                    self.assertEqual(entry["runtime_state"], "loaded")
+                    self.assertEqual(entry["capabilities"]["tool_loop_reasoning"], policy)
+                    self.assertEqual(entry["definition"]["tool_loop_reasoning"], policy)
+                build.assert_called_once()
+                runtime.close.assert_not_called()
 
     def test_admin_settings_reload_rejects_loaded_model_definition_change(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
