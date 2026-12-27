@@ -47,27 +47,20 @@ class ModelRouterEngineTests(unittest.TestCase):
         )
         self.assertNotIn(
             "thinking_token_budget_max",
-            _model_definition_payload(model, resolved_backend="ct2"),
+            _model_definition_payload(model, resolved_backend="stub"),
         )
 
     def test_dispatches_by_model_backend(self) -> None:
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="stub",
                 models={
-                    "ct2-model": ModelSettings(model_path="/models/ct2"),
+                    "stub-model": ModelSettings(model_path="/models/stub"),
                     "exl-model": ModelSettings(model_path="/models/exl3", backend="exllamav3"),
                 },
             ),
         )
-
-        class FakeCt2Engine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=f"ct2:{request.model}")
 
         class FakeExLlamaV3Engine:
             def __init__(self, scoped_settings):
@@ -76,25 +69,22 @@ class ModelRouterEngineTests(unittest.TestCase):
             def complete(self, request: ResponseRequest) -> EngineResult:
                 return EngineResult(text=f"exl3:{request.model}")
 
-        with (
-            mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine),
-            mock.patch.object(engine_module, "ExLlamaV3Engine", FakeExLlamaV3Engine),
-        ):
+        with mock.patch.object(engine_module, "ExLlamaV3Engine", FakeExLlamaV3Engine):
             engine = ModelRouterEngine(settings)
-            ct2_result = engine.complete(ResponseRequest(model="ct2-model", input="hello"))
+            stub_result = engine.complete(ResponseRequest(model="stub-model", input="hello"))
             exl_result = engine.complete(ResponseRequest(model="exl-model", input="hello"))
 
-        self.assertEqual(ct2_result.text, "ct2:ct2-model#1")
+        self.assertEqual(stub_result.text, "hello")
         self.assertEqual(exl_result.text, "exl3:exl-model#1")
-        self.assertEqual(sorted(engine._models.keys()), ["ct2-model#1", "exl-model#1"])
+        self.assertEqual(sorted(engine._models.keys()), ["exl-model#1", "stub-model#1"])
 
     def test_dispatches_llama_cpp_backend(self) -> None:
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="stub",
                 models={
-                    "ct2-model": ModelSettings(model_path="/models/ct2"),
+                    "stub-model": ModelSettings(model_path="/models/stub"),
                     "gguf-model": ModelSettings(
                         model_path="/models/test.gguf",
                         backend="llama_cpp",
@@ -103,13 +93,6 @@ class ModelRouterEngineTests(unittest.TestCase):
             ),
         )
 
-        class FakeCt2Engine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=f"ct2:{request.model}")
-
         class FakeLlamaCppEngine:
             def __init__(self, scoped_settings):
                 self._models = {name: object() for name in scoped_settings.engine.models}
@@ -117,10 +100,7 @@ class ModelRouterEngineTests(unittest.TestCase):
             def complete(self, request: ResponseRequest) -> EngineResult:
                 return EngineResult(text=f"gguf:{request.model}")
 
-        with (
-            mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine),
-            mock.patch.object(engine_module, "LlamaCppEngine", FakeLlamaCppEngine),
-        ):
+        with mock.patch.object(engine_module, "LlamaCppEngine", FakeLlamaCppEngine):
             engine = ModelRouterEngine(settings)
             gguf_result = engine.complete(ResponseRequest(model="gguf-model", input="hello"))
 
@@ -130,7 +110,6 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
                 models={
                     "gguf-model": ModelSettings(
                         model_path="/models/test.gguf",
@@ -166,36 +145,28 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="stub",
                 models={
-                    "local-model": ModelSettings(model_path="/models/ct2"),
+                    "local-model": ModelSettings(model_path="/models/stub"),
                 },
             ),
         )
 
-        class FakeCt2Engine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=request.model)
-
-        with mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine):
-            engine = ModelRouterEngine(settings)
-            with self.assertRaises(engine_module.RequestAdmissionError) as exc_info:
-                engine.complete(
-                    ResponseRequest(
-                        model="local-model",
-                        input=[
-                            FileContent(
-                                file=FileSpec(
-                                    filename="paper.pdf",
-                                    file_data="data:application/pdf;base64,JVBERi0=",
-                                )
+        engine = ModelRouterEngine(settings)
+        with self.assertRaises(engine_module.RequestAdmissionError) as exc_info:
+            engine.complete(
+                ResponseRequest(
+                    model="local-model",
+                    input=[
+                        FileContent(
+                            file=FileSpec(
+                                filename="paper.pdf",
+                                file_data="data:application/pdf;base64,JVBERi0=",
                             )
-                        ],
-                    )
+                        )
+                    ],
                 )
+            )
 
         self.assertEqual(exc_info.exception.code, "file_input_unsupported")
 
@@ -203,19 +174,12 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
-                models={"local-model": ModelSettings(model_path="/models/ct2")},
+                backend="stub",
+                models={"local-model": ModelSettings(model_path="/models/stub")},
             ),
         )
 
-        class FakeCt2Engine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                raise AssertionError("unsupported request must not reach the backend")
-
-        with mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine):
+        with mock.patch.object(engine_module.StubEngine, "complete", side_effect=AssertionError):
             engine = ModelRouterEngine(settings)
             for fields, code in (
                 ({"response_format": {
@@ -238,19 +202,12 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
-                models={"local-model": ModelSettings(model_path="/models/ct2")},
+                backend="stub",
+                models={"local-model": ModelSettings(model_path="/models/stub")},
             ),
         )
 
-        class FakeCt2Engine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                raise AssertionError("unsupported request must not reach the backend")
-
-        with mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine):
+        with mock.patch.object(engine_module.StubEngine, "complete", side_effect=AssertionError):
             engine = ModelRouterEngine(settings)
             with self.assertRaises(engine_module.RequestAdmissionError) as exc_info:
                 engine.complete(
@@ -267,7 +224,6 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
                 models={
                     "remote-model": ModelSettings(
                         model_path=None,
@@ -334,7 +290,6 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
                 models={
                     "claude-model": ModelSettings(
                         model_path=None,
@@ -406,7 +361,6 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
                 models={
                     "llama-model": ModelSettings(
                         model_path="/models/model.gguf",
@@ -446,7 +400,6 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
                 models={
                     "vllm-model": ModelSettings(
                         model_path=None,
@@ -499,7 +452,6 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
                 models={
                     "vllm-model": ModelSettings(
                         model_path=None,
@@ -727,7 +679,6 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
                 models={
                     "vision-model": ModelSettings(
                         model_path=None,
@@ -792,7 +743,6 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
                 models={
                     "trtllm-model": ModelSettings(
                         model_path=None,
@@ -846,7 +796,6 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
                 models={
                     "sglang-model": ModelSettings(
                         model_path=None,
@@ -899,9 +848,9 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="llama_server",
                 models={
-                    "ct2-model": ModelSettings(model_path="/models/ct2"),
+                    "llama_server-model": ModelSettings(model_path="/models/llama_server"),
                 },
             ),
         )
@@ -928,16 +877,16 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="stub",
                 models={
-                    "ct2-model": ModelSettings(model_path="/models/ct2"),
+                    "stub-model": ModelSettings(model_path="/models/stub"),
                     "broken-model": ModelSettings(model_path="/models/broken"),
                     "disabled-model": ModelSettings(model_path="/models/disabled", enabled=False),
                 },
             ),
         )
 
-        class FakeCt2Engine:
+        class FakeStubEngine:
             def __init__(self, scoped_settings):
                 self._models = {}
                 self._load_errors = {}
@@ -948,9 +897,9 @@ class ModelRouterEngineTests(unittest.TestCase):
                         self._models[model_name] = object()
 
             def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=f"ct2:{request.model}")
+                return EngineResult(text=f"stub:{request.model}")
 
-        with mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine):
+        with mock.patch.object(engine_module, "StubEngine", FakeStubEngine):
             engine = ModelRouterEngine(settings)
 
         payload = engine.admin_models_payload()
@@ -958,7 +907,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         self.assertEqual(len(payload["models"]), 3)
 
         loaded_model = payload["models"][0]
-        self.assertEqual(loaded_model["name"], "ct2-model")
+        self.assertEqual(loaded_model["name"], "stub-model")
         self.assertEqual(loaded_model["runtime_state"], "loaded")
         self.assertTrue(loaded_model["is_loaded"])
         self.assertEqual(loaded_model["replicas"], 1)
@@ -973,8 +922,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         self.assertIn("vram_estimate_source", loaded_model)
         self.assertEqual(loaded_model["load_constraints"], {})
         self.assertEqual(loaded_model["load_recommendations"], {})
-        self.assertIn("device", loaded_model["definition"])
-        self.assertIn("compute_type", loaded_model["definition"])
+        self.assertNotIn("device", loaded_model["definition"])
         self.assertNotIn("exllama_cache_size", loaded_model["definition"])
         self.assertNotIn("gguf_n_ctx", loaded_model["definition"])
 
@@ -994,8 +942,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         self.assertIn("vram_estimate_source", failed_model)
         self.assertEqual(failed_model["load_constraints"], {})
         self.assertEqual(failed_model["load_recommendations"], {})
-        self.assertIn("device", failed_model["definition"])
-        self.assertIn("compute_type", failed_model["definition"])
+        self.assertNotIn("device", failed_model["definition"])
         self.assertNotIn("exllama_cache_size", failed_model["definition"])
         self.assertNotIn("gguf_n_ctx", failed_model["definition"])
 
@@ -1015,8 +962,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         self.assertIn("vram_estimate_source", unloaded_model)
         self.assertEqual(unloaded_model["load_constraints"], {})
         self.assertEqual(unloaded_model["load_recommendations"], {})
-        self.assertIn("device", unloaded_model["definition"])
-        self.assertIn("compute_type", unloaded_model["definition"])
+        self.assertNotIn("device", unloaded_model["definition"])
         self.assertNotIn("exllama_cache_size", unloaded_model["definition"])
         self.assertNotIn("gguf_n_ctx", unloaded_model["definition"])
 
@@ -1108,7 +1054,6 @@ class ModelRouterEngineTests(unittest.TestCase):
             },
         )
         self.assertNotIn("device", payload["models"][0]["definition"])
-        self.assertNotIn("compute_type", payload["models"][0]["definition"])
         self.assertNotIn("exllama_cache_size", payload["models"][0]["definition"])
 
     def test_admin_models_payload_reports_exllamav3_load_constraints(self) -> None:
@@ -1202,23 +1147,22 @@ class ModelRouterEngineTests(unittest.TestCase):
                 }
             },
         )
-        self.assertNotIn("compute_type", payload["models"][0]["definition"])
         self.assertNotIn("gguf_n_ctx", payload["models"][0]["definition"])
 
     def test_tracks_inflight_requests_around_complete(self) -> None:
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="stub",
                 models={
-                    "ct2-model": ModelSettings(model_path="/models/ct2"),
+                    "stub-model": ModelSettings(model_path="/models/stub"),
                 },
             ),
         )
         gate = threading.Event()
         entered = threading.Event()
 
-        class FakeCt2Engine:
+        class FakeStubEngine:
             def __init__(self, scoped_settings):
                 self._models = {name: object() for name in scoped_settings.engine.models}
                 self._load_errors = {}
@@ -1226,15 +1170,15 @@ class ModelRouterEngineTests(unittest.TestCase):
             def complete(self, request: ResponseRequest) -> EngineResult:
                 entered.set()
                 gate.wait(timeout=1.0)
-                return EngineResult(text=f"ct2:{request.model}")
+                return EngineResult(text=f"stub:{request.model}")
 
-        with mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine):
+        with mock.patch.object(engine_module, "StubEngine", FakeStubEngine):
             engine = ModelRouterEngine(settings)
 
         result_holder: dict[str, EngineResult] = {}
 
         def run_complete() -> None:
-            result_holder["result"] = engine.complete(ResponseRequest(model="ct2-model", input="hello"))
+            result_holder["result"] = engine.complete(ResponseRequest(model="stub-model", input="hello"))
 
         thread = threading.Thread(target=run_complete)
         thread.start()
@@ -1248,7 +1192,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         gate.set()
         thread.join(timeout=1.0)
 
-        self.assertEqual(result_holder["result"].text, "ct2:ct2-model#1")
+        self.assertEqual(result_holder["result"].text, "stub:stub-model#1")
         self.assertIsNotNone(result_holder["result"].metrics.engine_queue_wait_ms)
         self.assertIsNotNone(result_holder["result"].metrics.backend_inference_wall_ms)
         self.assertIsNotNone(result_holder["result"].metrics.engine_total_wall_ms)
@@ -1266,16 +1210,16 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="stub",
                 models={
-                    "ct2-model": ModelSettings(model_path="/models/ct2", target_inflight=4),
+                    "stub-model": ModelSettings(model_path="/models/stub", target_inflight=4),
                 },
             ),
         )
         gate = threading.Event()
         entered = threading.Event()
 
-        class FakeCt2Engine:
+        class FakeStubEngine:
             def __init__(self, scoped_settings):
                 self._models = {name: object() for name in scoped_settings.engine.models}
                 self._load_errors = {}
@@ -1283,15 +1227,15 @@ class ModelRouterEngineTests(unittest.TestCase):
             def complete(self, request: ResponseRequest) -> EngineResult:
                 entered.set()
                 gate.wait(timeout=1.0)
-                return EngineResult(text=f"ct2:{request.model}")
+                return EngineResult(text=f"stub:{request.model}")
 
-        with mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine):
+        with mock.patch.object(engine_module, "StubEngine", FakeStubEngine):
             engine = ModelRouterEngine(settings)
 
         results: list[EngineResult] = []
 
         def run_complete() -> None:
-            result = engine.complete(ResponseRequest(model="ct2-model", input="hello"))
+            result = engine.complete(ResponseRequest(model="stub-model", input="hello"))
             results.append(result)
 
         first_thread = threading.Thread(target=run_complete)
@@ -1319,7 +1263,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         gate.set()
         first_thread.join(timeout=1.0)
         second_thread.join(timeout=1.0)
-        self.assertEqual([result.text for result in results], ["ct2:ct2-model#1", "ct2:ct2-model#1"])
+        self.assertEqual([result.text for result in results], ["stub:stub-model#1", "stub:stub-model#1"])
         self.assertTrue(all(result.metrics.engine_total_wall_ms is not None for result in results))
         self.assertTrue(all(result.metrics.pool_total_wall_ms is not None for result in results))
         self.assertTrue(all(result.metrics.backend_inference_wall_ms is not None for result in results))
@@ -1341,16 +1285,16 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="stub",
                 models={
-                    "ct2-model": ModelSettings(model_path="/models/ct2"),
+                    "stub-model": ModelSettings(model_path="/models/stub"),
                 },
             ),
         )
         gate = threading.Event()
         entered = threading.Event()
 
-        class FakeCt2Engine:
+        class FakeStubEngine:
             def __init__(self, scoped_settings):
                 self._models = {name: object() for name in scoped_settings.engine.models}
                 self._load_errors = {}
@@ -1358,9 +1302,9 @@ class ModelRouterEngineTests(unittest.TestCase):
             def complete(self, request: ResponseRequest) -> EngineResult:
                 entered.set()
                 gate.wait(timeout=1.0)
-                return EngineResult(text=f"ct2:{request.model}")
+                return EngineResult(text=f"stub:{request.model}")
 
-        with mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine):
+        with mock.patch.object(engine_module, "StubEngine", FakeStubEngine):
             engine = ModelRouterEngine(settings)
 
         running_result: dict[str, str] = {}
@@ -1368,16 +1312,16 @@ class ModelRouterEngineTests(unittest.TestCase):
         unload_result: dict[str, dict[str, object]] = {}
 
         def run_first() -> None:
-            running_result["text"] = engine.complete(ResponseRequest(model="ct2-model", input="first")).text
+            running_result["text"] = engine.complete(ResponseRequest(model="stub-model", input="first")).text
 
         def run_second() -> None:
             try:
-                engine.complete(ResponseRequest(model="ct2-model", input="second"))
+                engine.complete(ResponseRequest(model="stub-model", input="second"))
             except engine_module.ModelStateError as exc:
                 queued_error["code"] = exc.code
 
         def run_unload() -> None:
-            unload_result["entry"] = engine.unload_model("ct2-model")
+            unload_result["entry"] = engine.unload_model("stub-model")
 
         first_thread = threading.Thread(target=run_first)
         second_thread = threading.Thread(target=run_second)
@@ -1399,7 +1343,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         second_thread.join(timeout=1.0)
         unload_thread.join(timeout=1.0)
 
-        self.assertEqual(running_result["text"], "ct2:ct2-model#1")
+        self.assertEqual(running_result["text"], "stub:stub-model#1")
         self.assertEqual(queued_error["code"], "model_unloading")
         self.assertEqual(unload_result["entry"]["runtime_state"], "unloaded")
 
@@ -1407,7 +1351,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="stub",
                 models={
                     "enabled-model": ModelSettings(model_path="/models/enabled"),
                     "disabled-model": ModelSettings(model_path="/models/disabled", enabled=False),
@@ -1415,17 +1359,8 @@ class ModelRouterEngineTests(unittest.TestCase):
             ),
         )
 
-        class FakeCt2Engine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-                self._load_errors = {}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=f"ct2:{request.model}")
-
-        with mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine):
-            engine = ModelRouterEngine(settings)
-            entry = engine.load_model("disabled-model")
+        engine = ModelRouterEngine(settings)
+        entry = engine.load_model("disabled-model")
 
         self.assertEqual(entry["name"], "disabled-model")
         self.assertEqual(entry["runtime_state"], "loaded")
@@ -1438,7 +1373,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="stub",
                 models={
                     "replica-model": ModelSettings(
                         model_path="/models/replica",
@@ -1450,17 +1385,8 @@ class ModelRouterEngineTests(unittest.TestCase):
             ),
         )
 
-        class FakeCt2Engine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-                self._load_errors = {}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=f"ct2:{request.model}")
-
-        with mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine):
-            engine = ModelRouterEngine(settings)
-            entry = engine.load_model("replica-model")
+        engine = ModelRouterEngine(settings)
+        entry = engine.load_model("replica-model")
 
         self.assertEqual(entry["runtime_state"], "loaded")
         self.assertEqual(entry["replicas"], 2)
@@ -1473,7 +1399,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="stub",
                 models={
                     "replica-model": ModelSettings(
                         model_path="/models/replica",
@@ -1485,17 +1411,8 @@ class ModelRouterEngineTests(unittest.TestCase):
             ),
         )
 
-        class FakeCt2Engine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-                self._load_errors = {}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=f"ct2:{request.model}")
-
-        with mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine):
-            engine = ModelRouterEngine(settings)
-            entry = engine.load_model("replica-model", AdminLoadRequest(replicas=2))
+        engine = ModelRouterEngine(settings)
+        entry = engine.load_model("replica-model", AdminLoadRequest(replicas=2))
 
         self.assertEqual(entry["replicas"], 2)
         self.assertEqual(entry["replica_max"], 3)
@@ -1506,7 +1423,6 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
                 models={
                     "trtllm-model": ModelSettings(
                         model_path=None,
@@ -1564,7 +1480,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="stub",
                 models={
                     "replica-model": ModelSettings(
                         model_path="/models/replica",
@@ -1578,7 +1494,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         entered_replicas: list[str] = []
         entered_lock = threading.Lock()
 
-        class FakeCt2Engine:
+        class FakeStubEngine:
             def __init__(self, scoped_settings):
                 self._models = {name: object() for name in scoped_settings.engine.models}
                 self._load_errors = {}
@@ -1587,9 +1503,9 @@ class ModelRouterEngineTests(unittest.TestCase):
                 with entered_lock:
                     entered_replicas.append(request.model)
                 gate.wait(timeout=1.0)
-                return EngineResult(text=f"ct2:{request.model}")
+                return EngineResult(text=f"stub:{request.model}")
 
-        with mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine):
+        with mock.patch.object(engine_module, "StubEngine", FakeStubEngine):
             engine = ModelRouterEngine(settings)
 
         results: list[EngineResult] = []
@@ -1620,7 +1536,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         second_thread.join(timeout=1.0)
 
         self.assertEqual(sorted(entered_replicas), ["replica-model#1", "replica-model#2"])
-        self.assertEqual(sorted(result.text for result in results), ["ct2:replica-model#1", "ct2:replica-model#2"])
+        self.assertEqual(sorted(result.text for result in results), ["stub:replica-model#1", "stub:replica-model#2"])
 
     def test_load_model_applies_gguf_load_overrides(self) -> None:
         settings = AppSettings(
@@ -1919,7 +1835,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="stub",
                 models={
                     "enabled-model": ModelSettings(model_path="/models/enabled"),
                     "disabled-model": ModelSettings(model_path="/models/disabled", enabled=False),
@@ -1927,16 +1843,7 @@ class ModelRouterEngineTests(unittest.TestCase):
             ),
         )
 
-        class FakeCt2Engine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-                self._load_errors = {}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=f"ct2:{request.model}")
-
-        with mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine):
-            engine = ModelRouterEngine(settings)
+        engine = ModelRouterEngine(settings)
 
         captured: dict[str, object] = {}
 
@@ -1964,25 +1871,16 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="stub",
                 models={
                     "enabled-model": ModelSettings(model_path="/models/enabled"),
                 },
             ),
         )
 
-        class FakeCt2Engine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-                self._load_errors = {}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=f"ct2:{request.model}")
-
-        with mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine):
-            engine = ModelRouterEngine(settings)
-            with mock.patch.object(engine, "_build_backend_engine") as build_backend_engine:
-                entry = engine.load_model("enabled-model")
+        engine = ModelRouterEngine(settings)
+        with mock.patch.object(engine, "_build_backend_engine") as build_backend_engine:
+            entry = engine.load_model("enabled-model")
 
         self.assertEqual(entry["runtime_state"], "loaded")
         build_backend_engine.assert_not_called()
@@ -2152,7 +2050,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="stub",
                 models={
                     "enabled-model": ModelSettings(model_path="/models/enabled"),
                     "other-model": ModelSettings(model_path="/models/other", enabled=False),
@@ -2160,16 +2058,7 @@ class ModelRouterEngineTests(unittest.TestCase):
             ),
         )
 
-        class FakeCt2Engine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-                self._load_errors = {}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=f"ct2:{request.model}")
-
-        with mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine):
-            engine = ModelRouterEngine(settings)
+        engine = ModelRouterEngine(settings)
 
         engine._model_states["other-model"].lifecycle = "unloading"
 
@@ -2182,7 +2071,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="stub",
                 models={
                     "enabled-model": ModelSettings(model_path="/models/enabled"),
                     "broken-model": ModelSettings(model_path="/models/broken", enabled=False),
@@ -2190,7 +2079,7 @@ class ModelRouterEngineTests(unittest.TestCase):
             ),
         )
 
-        class FakeCt2Engine:
+        class FakeStubEngine:
             def __init__(self, scoped_settings):
                 if any(model_name.startswith("broken-model#") for model_name in scoped_settings.engine.models):
                     self._models = {}
@@ -2200,9 +2089,9 @@ class ModelRouterEngineTests(unittest.TestCase):
                     self._load_errors = {}
 
             def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=f"ct2:{request.model}")
+                return EngineResult(text=f"stub:{request.model}")
 
-        with mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine):
+        with mock.patch.object(engine_module, "StubEngine", FakeStubEngine):
             engine = ModelRouterEngine(settings)
             with self.assertRaises(RuntimeError) as exc_info:
                 engine.load_model("broken-model")
@@ -2218,7 +2107,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="stub",
                 models={
                     "loaded-model": ModelSettings(model_path="/models/loaded"),
                     "other-model": ModelSettings(model_path="/models/other"),
@@ -2226,18 +2115,9 @@ class ModelRouterEngineTests(unittest.TestCase):
             ),
         )
 
-        class FakeCt2Engine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-                self._load_errors = {}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=f"ct2:{request.model}")
-
-        with mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine):
-            engine = ModelRouterEngine(settings)
-            with mock.patch.object(engine, "_cleanup_runtime") as cleanup_runtime:
-                entry = engine.unload_model("other-model")
+        engine = ModelRouterEngine(settings)
+        with mock.patch.object(engine, "_cleanup_runtime") as cleanup_runtime:
+            entry = engine.unload_model("other-model")
 
         self.assertEqual(entry["name"], "other-model")
         self.assertEqual(entry["runtime_state"], "unloaded")
@@ -2283,7 +2163,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="stub",
                 models={
                     "loaded-model": ModelSettings(model_path="/models/loaded"),
                     "other-model": ModelSettings(model_path="/models/other"),
@@ -2293,7 +2173,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         gate = threading.Event()
         entered = threading.Event()
 
-        class FakeCt2Engine:
+        class FakeStubEngine:
             def __init__(self, scoped_settings):
                 self._models = {name: object() for name in scoped_settings.engine.models}
                 self._load_errors = {}
@@ -2302,9 +2182,9 @@ class ModelRouterEngineTests(unittest.TestCase):
                 if request.model == "other-model#1":
                     entered.set()
                     gate.wait(timeout=1.0)
-                return EngineResult(text=f"ct2:{request.model}")
+                return EngineResult(text=f"stub:{request.model}")
 
-        with mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine):
+        with mock.patch.object(engine_module, "StubEngine", FakeStubEngine):
             engine = ModelRouterEngine(settings)
 
         result_holder: dict[str, EngineResult] = {}
@@ -2340,7 +2220,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         request_thread.join(timeout=1.0)
         unload_thread.join(timeout=1.0)
 
-        self.assertEqual(result_holder["result"].text, "ct2:other-model#1")
+        self.assertEqual(result_holder["result"].text, "stub:other-model#1")
         self.assertEqual(unload_holder["entry"]["runtime_state"], "unloaded")
         self.assertNotIn("other-model#1", engine._models)
 
@@ -2537,7 +2417,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="ct2",
+                backend="stub",
                 models={
                     "enabled-model": ModelSettings(model_path="/models/enabled"),
                     "disabled-model": ModelSettings(model_path="/models/disabled", enabled=False),
@@ -2545,16 +2425,7 @@ class ModelRouterEngineTests(unittest.TestCase):
             ),
         )
 
-        class FakeCt2Engine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-                self._load_errors = {}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=f"ct2:{request.model}")
-
         with (
-            mock.patch.object(engine_module, "Ct2Engine", FakeCt2Engine),
             mock.patch.object(
                 router_module,
                 "_query_gpu_memory",

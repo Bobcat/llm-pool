@@ -130,10 +130,6 @@ _BACKEND_MODEL_DEFINITION_FIELDS = {
         "remote_max_retries",
         "remote_thinking",
     ),
-    "ct2": (
-        "device",
-        "compute_type",
-    ),
     "exllamav3": (
         "device",
         "exllama_cache_size",
@@ -306,7 +302,6 @@ _GGUF_MULTI_TURN_PROMPT_FORMATS = frozenset(
     }
 )
 _THINKING_CONTROL_PROMPT_FORMATS = {
-    "ct2": frozenset({"qwen3_template"}),
     "exllamav3": frozenset({"gemma4_template", "qwen3_template"}),
     "llama_cpp": frozenset({"gemma4_template"}),
     "sglang_serve": frozenset({"gemma4_template"}),
@@ -1048,7 +1043,6 @@ class SettingsReloadValidationError(ValueError):
 
 @dataclass(frozen=True)
 class ResolvedDecoding:
-    beam_size: int
     top_k: int
     top_p: float
     temperature: float

@@ -147,7 +147,6 @@ class AnthropicRemoteEngineTests(unittest.TestCase):
                         allow_remote=True,
                         thinking="disabled",
                         decoding=DecodingParams(
-                            beam_size=2,
                             top_k=7,
                             top_p=0.8,
                             temperature=0.2,
@@ -222,7 +221,6 @@ class AnthropicRemoteEngineTests(unittest.TestCase):
                 instructions="System",
             ),
             decoding=ResolvedDecoding(
-                beam_size=1,
                 top_k=20,
                 top_p=0.9,
                 temperature=0.0,
@@ -258,7 +256,7 @@ class AnthropicRemoteEngineTests(unittest.TestCase):
             timeout_s=10.0,
         )
         decoding = ResolvedDecoding(
-            beam_size=1, top_k=20, top_p=0.9, temperature=0.0, repetition_penalty=1.0, max_tokens=100, stop=[],
+            top_k=20, top_p=0.9, temperature=0.0, repetition_penalty=1.0, max_tokens=100, stop=[],
         )
         for instructions in (None, ""):
             payload = engine._messages_payload(
@@ -292,7 +290,6 @@ class AnthropicRemoteEngineTests(unittest.TestCase):
                     thinking="enabled",
                 ),
                 decoding=ResolvedDecoding(
-                    beam_size=1,
                     top_k=20,
                     top_p=0.9,
                     temperature=0.0,

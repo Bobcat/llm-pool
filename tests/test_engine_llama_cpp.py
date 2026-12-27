@@ -13,7 +13,6 @@ if HAS_PYDANTIC:
     from app.config import ModelSettings
     from app.engine.common import BackendExecutionError
     import app.engine.llama_cpp as llama_cpp_module
-    from app.schemas import DecodingParams
     from app.schemas import ResponseRequest
 
 
@@ -71,7 +70,6 @@ class LlamaCppEngineTests(unittest.TestCase):
         )
         engine = llama_cpp_module.LlamaCppEngine.__new__(llama_cpp_module.LlamaCppEngine)
         engine.decoding_defaults = DecodingDefaults(
-            beam_size=1,
             top_k=40,
             top_p=0.9,
             temperature=0.7,
@@ -179,7 +177,7 @@ class LlamaCppEngineTests(unittest.TestCase):
         self.assertEqual(result.text, "hello")
         self.assertEqual(result.metrics.engine_output_tokens, 2)
 
-    def test_complete_ignores_beam_size_and_logs(self) -> None:
+    def test_complete_decodes_generated_tokens(self) -> None:
         class FakeLlama:
             def tokenize(self, text, *, add_bos, special):
                 return [1]
@@ -203,16 +201,11 @@ class LlamaCppEngineTests(unittest.TestCase):
         request = ResponseRequest(
             model="gguf-model",
             input="hello",
-            decoding=DecodingParams(beam_size=7),
         )
 
-        with mock.patch.object(llama_cpp_module.LOGGER, "info") as info_log:
-            result = engine.complete(request)
+        result = engine.complete(request)
 
         self.assertEqual(result.text, "done")
-        info_log.assert_called_once()
-        self.assertEqual(info_log.call_args[0][1], 7)
-        self.assertEqual(info_log.call_args[0][2], "gguf-model")
 
     def test_complete_gemma4_uses_native_chat_completion(self) -> None:
         class FakeLlama:

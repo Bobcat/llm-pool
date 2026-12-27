@@ -34,8 +34,7 @@ how much work may wait in a queue.
 - [Runtime Model](#runtime-model)
 - [Configuration](#configuration)
 - [Client Fairness](#client-fairness)
-- [In-process Backends](#in-process-backends) — CT2, ExLlamaV3, llama_cpp, vLLM
-  - [CT2 (CTranslate2)](#ct2-ctranslate2)
+- [In-process Backends](#in-process-backends) — ExLlamaV3, llama_cpp, vLLM
   - [ExLlamaV3](#exllamav3)
   - [llama_cpp (in-process GGUF)](#llama_cpp-in-process-gguf)
   - [vLLM](#vllm)
@@ -66,7 +65,7 @@ how much work may wait in a queue.
 ## What It Does
 
 - exposes one inference API for multiple model runtimes
-- supports local CT2, ExLlamaV3, `llama_cpp`/GGUF, managed native `llama-server`, in-process vLLM, managed `vllm serve`, and managed TensorRT-LLM backends
+- supports local ExLlamaV3, `llama_cpp`/GGUF, managed native `llama-server`, in-process vLLM, managed `vllm serve`, and managed TensorRT-LLM backends
 - calls remote OpenAI-compatible models only when a request explicitly allows remote execution
 - accepts text input everywhere, image and audio input on models that advertise those capabilities, and document files on explicitly configured remote models
 - supports single-turn `input` requests and backend-dependent multi-turn `messages` requests
@@ -107,7 +106,6 @@ The names above describe the local project family. This repo should remain usabl
 | `app/engine/router.py` | Runtime registry, load/unload orchestration, scheduler integration, admin payloads. |
 | `app/engine/scheduler.py` | Per-model weighted fairness queues, target-inflight scheduling, and replica dispatch. |
 | `app/engine/common.py` | Shared backend metadata, capability helpers, stop strings, GPU memory helpers. |
-| `app/engine/ct2.py` | CTranslate2 runtime adapter. |
 | `app/engine/exllamav3.py` | ExLlamaV3 runtime adapter. |
 | `app/engine/llama_cpp.py` | In-process llama.cpp GGUF adapter. |
 | `app/engine/llama_server.py` | Managed native `llama-server` subprocess adapter. |
@@ -139,7 +137,7 @@ At runtime:
 
 A runtime model currently runs in one of three different shapes:
 
-- in-process Python runtimes: CT2, ExLlamaV3, `llama_cpp`/GGUF, vLLM
+- in-process Python runtimes: ExLlamaV3, `llama_cpp`/GGUF, vLLM
 - managed local subprocess runtimes: `llama_server`, `vllm_serve`, `trtllm_serve`, `sglang_serve`
 - remote upstream API runtimes: `openai_remote`, `anthropic_remote`
 
@@ -173,7 +171,6 @@ Request:
   "fairness_key": "workbench",
   "stream": false,
   "decoding": {
-    "beam_size": 1,
     "top_k": 1,
     "top_p": 1.0,
     "temperature": 0.1,
@@ -276,7 +273,7 @@ A remote provider may still bill for submitted work.
 | `messages` | `array` | conditional | none | Multi-turn conversation. The final message has role `user` or, for tool-enabled streaming models, `tool`. See `capabilities.multi_turn`. |
 | `tools` | `array` | no | `[]` | Function definitions for native SSE. Requires `stream: true` and `capabilities.tool_calling`. |
 | `parallel_tool_calls` | `boolean` | no | `false` | Set to `true` to allow more than one call per response when `tools` is set. |
-| `instructions` | `string \| null` | no | `null` | System prompt or high-level guidance. Without it, or when empty, `vllm_serve`, `llama_server`, `sglang_serve`, `trtllm_serve`, `openai_remote` and `anthropic_remote` send no system prompt; the in-process backends (`vllm`, `llama_cpp`, `ct2`, `exllamav3`) send a fixed one, and a model's chat template may add its own default. Omit for `translategemma_template`. |
+| `instructions` | `string \| null` | no | `null` | System prompt or high-level guidance. Without it, or when empty, `vllm_serve`, `llama_server`, `sglang_serve`, `trtllm_serve`, `openai_remote` and `anthropic_remote` send no system prompt; the in-process backends (`vllm`, `llama_cpp`, `exllamav3`) send a fixed one, and a model's chat template may add its own default. Omit for `translategemma_template`. |
 | `source_lang_code` | `string \| null` | no | `null` | Source language for translation models. For `translategemma_template`, omit it or use `"auto"`/`"mixed"` to translate mixed-source input. |
 | `target_lang_code` | `string \| null` | no | `null` | Required for `prompt_format: "translategemma_template"`. |
 | `allow_remote` | `boolean` | no | `false` | Must be `true` for all remote models. |
@@ -296,13 +293,16 @@ A remote provider may still bill for submitted work.
 never receives it. Use a small, stable set of keys; do not create a new key for
 every request.
 
+Remove `decoding.beam_size` from existing requests. Its only consumer was
+the retired CT2 backend. The API returns HTTP 422 when the field is present,
+even if its value is `null`.
+
 Supported `decoding` fields:
 
 | Field | Type | Notes |
 | --- | --- | --- |
 | `use_recommended` | `bool` | Use the model's [sampling profile](docs/runtime-admin-api.md#model-specific-sampling) for the selected thinking level. Defaults to `false`. Supported by `vllm_serve` and `openai_remote`. |
-| `beam_size` | `int` | Used by CT2. Accepted but ignored by most sampling backends. |
-| `top_k` | `int` | Used by CT2, ExLlamaV3, `llama_cpp`, `trtllm_serve`, `sglang_serve`, vLLM, and `vllm_serve`. Ignored by `llama_server` and `anthropic_remote`. See below for `openai_remote`. |
+| `top_k` | `int` | Used by ExLlamaV3, `llama_cpp`, `trtllm_serve`, `sglang_serve`, vLLM, and `vllm_serve`. Ignored by `llama_server` and `anthropic_remote`. See below for `openai_remote`. |
 | `top_p` | `float` | Sampling control where supported. |
 | `min_p` | `float` | Minimum probability relative to the most likely token, from 0 to 1. Supported only by `vllm_serve`. |
 | `temperature` | `float` | Sampling control where supported. |
@@ -317,10 +317,10 @@ profile. The upstream server supplies any missing values. Output limits and
 thinking budgets stay independent of the profile.
 
 OpenAI-compatible models accept `temperature`, `top_p`, `max_tokens` and `stop`.
-They ignore `beam_size`. They reject `top_k` and `repetition_penalty` with
+They reject `top_k` and `repetition_penalty` with
 `use_recommended: true` and ignore both otherwise.
 
-Anthropic V1 maps `max_tokens` and `stop` to native Messages API fields. With API version `2026-10-21`, the adapter accepts and ignores `temperature`, `top_p`, `top_k`, `beam_size`, and `repetition_penalty`.
+Anthropic V1 maps `max_tokens` and `stop` to native Messages API fields. With API version `2026-10-21`, the adapter accepts and ignores `temperature`, `top_p`, `top_k`, and `repetition_penalty`.
 
 At `temperature: 0`, vLLM uses greedy decoding and disables top-k and top-p
 filtering, so `top_k` does not affect the result in that mode.
@@ -448,7 +448,7 @@ Current support:
 - `vllm`: multi-turn text and image, depending on model capabilities.
 - `vllm_serve`: multi-turn text, image, and audio, depending on model capabilities.
 - `llama_cpp`: text-only multi-turn for selected prompt formats: `generic`, `mistral_template`, `qwen3_template`, and `gemma4_template`.
-- CT2 and ExLlamaV3: single-turn `input` only.
+- ExLlamaV3: single-turn `input` only.
 
 ## Tool calling
 
@@ -506,6 +506,10 @@ Optional environment variables:
 - `LLM_POOL_SETTINGS_PATH`: explicit base settings file path.
 - `LLM_POOL_LOCAL_SETTINGS_PATH`: explicit local override file path.
 
+Set `backend` explicitly on every model in the catalog. The shipped
+configuration no longer sets `engine.backend`. If both fields are absent,
+a model with a path falls back to the test stub, which echoes the input.
+
 Top-level settings can define:
 
 - `service.host`
@@ -534,8 +538,7 @@ Common model fields:
 
 Backends add their own fields:
 
-- CT2: `device`, `compute_type`
-- ExLlamaV3: `exllama_cache_size`, `exllama_cache_quant`, `exllama_gpu_split`, `exllama_tensor_parallel`, `exllama_tp_backend`, batching and queue-size fields
+- ExLlamaV3: `device`, `exllama_cache_size`, `exllama_cache_quant`, `exllama_gpu_split`, `exllama_tensor_parallel`, `exllama_tp_backend`, batching and queue-size fields
 - `llama_cpp`/GGUF in-process: `gguf_n_gpu_layers`, `gguf_n_ctx`, `gguf_flash_attn`, `gguf_type_k`, `gguf_type_v`
 - `llama_server`: binary, host, port, library path, context, GPU layers, flash attention, `mmproj`, image token budget, MTP/speculative decoding, reasoning, and extra native args
 - vLLM: model id/path, dtype, KV cache, model length, tensor parallelism, multimodal limits, processor kwargs, speculative decoding
@@ -680,37 +683,9 @@ details and limitations.
 
 ## In-process Backends
 
-These backends run inside the `llm-pool` Python process: CT2, ExLlamaV3, `llama_cpp`/GGUF, and vLLM. Because they share one interpreter, they share one dependency environment: every in-process backend must run on a single set of library versions (PyTorch, CUDA, numpy) that works for all of them. Upgrading one can constrain or break the others. When a backend needs a heavier or conflicting stack, run it as a pool-managed subprocess instead.
+These backends run inside the `llm-pool` Python process: ExLlamaV3, `llama_cpp`/GGUF, and vLLM. Because they share one interpreter, they share one dependency environment: every in-process backend must run on a single set of library versions (PyTorch, CUDA, numpy) that works for all of them. Upgrading one can constrain or break the others. When a backend needs a heavier or conflicting stack, run it as a pool-managed subprocess instead.
 
 Load and unload follow in-process object lifecycle; VRAM is released by Python object cleanup rather than by process exit.
-
-### CT2 (CTranslate2)
-
-The `ct2` backend runs CTranslate2 models in-process. It is single-turn `input` only and text only.
-
-Example:
-
-```json
-{
-  "engine": {
-    "models": {
-      "some-ct2-model": {
-        "backend": "ct2",
-        "model_path": "/models/some-model-ct2",
-        "prompt_format": "generic",
-        "device": "cuda",
-        "compute_type": "int8",
-        "enabled": false
-      }
-    }
-  }
-}
-```
-
-Notes:
-
-- `device` selects the CTranslate2 execution target; `compute_type` selects weight quantization (defaults to `int8`).
-- `decoding.beam_size` is honored by CT2; most other backends accept but ignore it.
 
 ### ExLlamaV3
 
@@ -1371,7 +1346,6 @@ python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8011
 
 Heavy backend dependencies are loaded lazily. Install the dependencies for the backends you intend to run:
 
-- CT2 for `ct2`
 - ExLlamaV3 for `exllamav3`
 - `llama-cpp-python` for in-process `llama_cpp`
 - a native `llama-server` binary for `llama_server`
@@ -1420,8 +1394,6 @@ See [deploy/systemd/README.md](deploy/systemd/README.md).
 - FastAPI
 - Uvicorn
 - Pydantic
-- CTranslate2
-- Transformers
 - PyTorch
 - ExLlamaV3
 - llama-cpp-python

@@ -63,12 +63,6 @@ class ExLlamaV3Engine:
         decoding = self._resolve_decoding(request.decoding)
         prompt_format = runtime.config.prompt_format
         stop_tokens = _merge_stop_strings(prompt_format, decoding.stop)
-        if request.decoding.beam_size is not None:
-            LOGGER.info(
-                "Ignoring beam_size=%s for ExLlamaV3 model '%s'.",
-                request.decoding.beam_size,
-                request.model,
-            )
 
         tokenize_started = time.perf_counter()
         prompt_ids = self._render_prompt_ids(
@@ -317,7 +311,6 @@ class ExLlamaV3Engine:
     def _resolve_decoding(self, request_decoding: DecodingParams) -> ResolvedDecoding:
         defaults = self.decoding_defaults
         return ResolvedDecoding(
-            beam_size=request_decoding.beam_size if request_decoding.beam_size is not None else defaults.beam_size,
             top_k=request_decoding.top_k if request_decoding.top_k is not None else defaults.top_k,
             top_p=request_decoding.top_p if request_decoding.top_p is not None else defaults.top_p,
             temperature=request_decoding.temperature if request_decoding.temperature is not None else defaults.temperature,

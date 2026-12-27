@@ -24,10 +24,16 @@ class ModalityUnsupportedError(ValueError):
 
 class DecodingParams(SamplingParams):
     use_recommended: bool = Field(default=False, strict=True)
-    beam_size: int | None = Field(default=None, ge=1, le=16)
     skip_special_tokens: bool | None = None
     max_tokens: int | None = Field(default=None, ge=1, le=MAX_OUTPUT_TOKENS)
     stop: list[str] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_beam_size(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "beam_size" in data:
+            raise ValueError("decoding.beam_size is no longer supported")
+        return data
 
     @model_validator(mode="after")
     def _validate_recommended_sampling(self) -> DecodingParams:

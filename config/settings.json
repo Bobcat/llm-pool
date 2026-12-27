@@ -4,9 +4,7 @@
     "log_level": "info"
   },
   "engine": {
-    "backend": "ct2",
     "decoding": {
-      "beam_size": 1,
       "top_k": 1,
       "top_p": 1.0,
       "temperature": 0.1,
@@ -993,13 +991,6 @@
           "--attention-config.indexer_kv_dtype",
           "fp8"
         ],
-        "enabled": false
-      },
-      "phi-4-ct2-int8": {
-        "model_path": "/home/gunnar/models/Phi-4-ct2-int8",
-        "device": "cuda",
-        "compute_type": "default",
-        "prompt_format": "generic",
         "enabled": false
       },
       "kimi-k2.6": {

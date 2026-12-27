@@ -315,7 +315,6 @@ class VllmEngine:
     def _resolve_decoding(self, request_decoding: DecodingParams) -> ResolvedDecoding:
         defaults = self.decoding_defaults
         return ResolvedDecoding(
-            beam_size=request_decoding.beam_size if request_decoding.beam_size is not None else defaults.beam_size,
             top_k=request_decoding.top_k if request_decoding.top_k is not None else defaults.top_k,
             top_p=request_decoding.top_p if request_decoding.top_p is not None else defaults.top_p,
             temperature=request_decoding.temperature if request_decoding.temperature is not None else defaults.temperature,

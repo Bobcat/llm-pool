@@ -542,6 +542,32 @@ class ApiTests(unittest.TestCase):
             },
         )
 
+    def test_beam_size_is_rejected_before_dispatch(self) -> None:
+        from app.engine import ModelRouterEngine
+
+        with (
+            self._create_client() as client,
+            mock.patch.object(ModelRouterEngine, "complete") as complete,
+            mock.patch.object(ModelRouterEngine, "stream") as stream,
+        ):
+            for decoding in ({"beam_size": 1}, {"beam_size": None}, {"beam_size": 2, "top_k": 5}):
+                for streaming in (False, True):
+                    with self.subTest(decoding=decoding, streaming=streaming):
+                        response = client.post("/v1/responses", json={
+                            "model": "test-model", "input": "hello", "decoding": decoding, "stream": streaming,
+                        })
+                        self.assertEqual(response.status_code, 422)
+                        self.assertIn("decoding.beam_size", response.json()["detail"][0]["msg"])
+            complete.assert_not_called()
+            stream.assert_not_called()
+
+    def test_unrelated_unknown_decoding_fields_are_still_ignored(self) -> None:
+        with self._create_client() as client:
+            response = client.post("/v1/responses", json={
+                "model": "test-model", "input": "hello", "decoding": {"top_k": 5, "other": 1},
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+
     def test_streaming_mode_returns_sse_events(self) -> None:
         client = self._create_client()
 
@@ -552,7 +578,6 @@ class ApiTests(unittest.TestCase):
                 "input": "Hello world",
                 "stream": True,
                 "decoding": {
-                    "beam_size": 1,
                     "top_k": 5,
                     "top_p": 0.9,
                     "temperature": 0.3,

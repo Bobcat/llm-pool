@@ -508,8 +508,6 @@ class AnthropicRemoteEngine:
             ignored["top_p"] = request.decoding.top_p
         if request.decoding.temperature is not None:
             ignored["temperature"] = request.decoding.temperature
-        if request.decoding.beam_size is not None:
-            ignored["beam_size"] = request.decoding.beam_size
         if request.decoding.repetition_penalty is not None:
             ignored["repetition_penalty"] = request.decoding.repetition_penalty
         if not ignored:
@@ -530,11 +528,6 @@ class AnthropicRemoteEngine:
     def _resolve_decoding(self, request_decoding: DecodingParams) -> ResolvedDecoding:
         defaults = self.decoding_defaults
         return ResolvedDecoding(
-            beam_size=(
-                request_decoding.beam_size
-                if request_decoding.beam_size is not None
-                else defaults.beam_size
-            ),
             top_k=(
                 request_decoding.top_k
                 if request_decoding.top_k is not None
