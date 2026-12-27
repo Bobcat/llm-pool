@@ -274,7 +274,8 @@ def stream_chat_completion(
     elif tool_fragments and finish_reason != "length":
         raise parse_error("returned tool calls without a tool_calls finish reason")
     elif not text_parts and reasoning_parts and not (
-        finish_reason == "length" and (remote or _request_explicitly_enables_thinking(request))
+        (finish_reason == "length" and (remote or _request_explicitly_enables_thinking(request)))
+        or (finish_reason == "stop" and request.tools and request.tool_choice == "none")
     ):
         raise parse_error("returned reasoning without an answer")
 

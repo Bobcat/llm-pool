@@ -469,6 +469,11 @@ the same `tools` and set `"tool_choice": "none"`. This can help reuse a cached
 prompt prefix. Providers may render the prompt differently. The client must
 still reject any calls it receives after closing the tools.
 
+With definitions and `"tool_choice": "none"`, a stream that ends with
+`"stop"` can contain only reasoning. Check for an empty `output_text`
+before displaying an answer. The pool keeps reasoning separate and
+leaves any retry to the client.
+
 The model setting `tool_loop_reasoning` tells clients when to include earlier
 reasoning in the same turn. Read it from `capabilities.tool_loop_reasoning`
 on `GET /v1/admin/models`. The client knows when it has closed the tools

@@ -502,15 +502,20 @@ class VllmServeEngineTests(unittest.TestCase):
         self.assertEqual("".join(deltas), result.text)
         self.assertEqual(result.text, "Hello \nworld")
 
-    def test_stream_reasoning_only_matches_non_streaming_acceptance_rule(self) -> None:
+    def test_stream_reasoning_only_allows_thinking_limit_or_closed_tools(self) -> None:
+        tools = [{"function": {"name": "find", "description": "Find", "parameters": {}}}]
         cases = (
-            ("enabled", "length", False),
-            ("enabled", "stop", True),
-            ("default", "length", True),
-            ("default", "stop", True),
+            ("enabled", "length", [], "auto", False),
+            ("enabled", "stop", [], "auto", True),
+            ("default", "length", [], "auto", True),
+            ("default", "stop", [], "auto", True),
+            ("enabled", "stop", tools, "auto", True),
+            ("enabled", "stop", tools, "none", False),
+            ("enabled", "stop", [], "none", True),
+            ("enabled", "content_filter", tools, "none", True),
         )
-        for thinking, finish_reason, should_raise in cases:
-            with self.subTest(thinking=thinking, finish_reason=finish_reason):
+        for thinking, finish_reason, definitions, choice, should_raise in cases:
+            with self.subTest(thinking=thinking, finish_reason=finish_reason, tools=bool(definitions), choice=choice):
                 engine = self._engine()
                 upstream = FakeStreamingResponse(
                     [
@@ -530,6 +535,8 @@ class VllmServeEngineTests(unittest.TestCase):
                     input="Hello",
                     stream=True,
                     thinking=thinking,
+                    tools=definitions,
+                    tool_choice=choice,
                 )
                 patch = mock.patch.object(
                     engine,
