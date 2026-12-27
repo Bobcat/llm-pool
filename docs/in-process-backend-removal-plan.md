@@ -1,6 +1,6 @@
 # llm-pool zonder in-process backends
 
-Verwijder per fase één adapter, de bijbehorende profielen en de specifieke tests. Bewaar alle modelbestanden tot de nieuwe pool in gebruik is en de controles zijn geslaagd. De verwachte besparing is **4.960–5.120 Python-regels** en daarna maximaal **114,6 GB aan modelbestanden**.
+Verwijder per fase één adapter, de bijbehorende profielen en de specifieke tests. Bewaar alle modelbestanden tot de nieuwe pool in gebruik is en de controles zijn geslaagd. De verwachte besparing is **2.320–2.380 regels servicecode (21,0–21,5%)** en daarna maximaal **114,6 GB aan modelbestanden**.
 
 De vier beheerde backends blijven beschikbaar (`llama_server`, `vllm_serve`, `trtllm_serve` en `sglang_serve`), evenals `openai_remote` en `anthropic_remote`. De `stub` blijft voor tests. Nieuwe backends voor CT2 of EXL3 en een bredere herbouw van de router vallen buiten dit plan.
 
@@ -79,7 +79,7 @@ Gebruik de worktree en een vrije poort op `127.0.0.1`. Een ander poortnummer is 
 
 #### Ingebruikname en herstel
 
-Wacht op goedkeuring voor de uitrol en op een vrije pool. Bewaar vlak vóór de wissel de actuele productierevisie, de systemd-unit en beide configuraties opnieuw. Verwerk tussentijdse lokale wijzigingen in de kandidaatconfiguratie. Herhaal de cataloguscontrole met de bedoelde productie-instellingen. Zet de testkopie met uitgeschakelde profielen nooit in productie.
+Wacht op goedkeuring voor de uitrol en op een vrije pool. Bewaar vlak vóór de wissel de actuele productierevisie, de systemd-unit en beide configuraties opnieuw. Controleer de primaire checkout met `git status --short`. Bewaar lokale wijzigingen, inclusief nieuwe bronbestanden, afgeschermd buiten de checkout. Los overlap met de uitrol op vóór de wissel. Verwerk tussentijdse lokale wijzigingen in de kandidaatconfiguratie. Herhaal de cataloguscontrole met de bedoelde productie-instellingen. Zet de testkopie met uitgeschakelde profielen nooit in productie.
 
 Stop de productie-unit via systemd voordat je code en configuraties samen vervangt. Voer bij een gewijzigde unit, ook bij alleen een andere omschrijving, `systemctl --user daemon-reload` uit en start de unit weer. Een settings-reload leest gewijzigde Python-code niet in.
 
@@ -91,7 +91,7 @@ Controleer per pad of een ander profiel, een andere worktree, een project of een
 
 De elf kandidaten zijn acht GGUF-modellen (80,1 GB), Phi-4 CT2 (9,1 GB), Gemma EXL3 (8,4 GB) en JoyCaption (17,0 GB). JoyCaption staat buiten de gewone modelmap. Zonder JoyCaption is de besparing **97,6 GB**. De twee gedeelde Gemma NVFP4-checkpoints van NVIDIA en Red Hat blijven staan (35,3 GB samen).
 
-Verwijder na akkoord alleen de bevestigde bestanden en meet de vrije ruimte opnieuw. **Volledig herstel na verwijdering** vereist dat je eerst de ontbrekende gewichten terugzet en verifieert. Is de oude `.venv` in fase 7 verwijderd, bouw die dan ook opnieuw op met de daar vastgelegde pakketversies. Herstel daarna de oude code, unit en configuraties met de oorspronkelijke profielen en controleer de herstart.
+Verwijder na akkoord alleen de bevestigde bestanden en meet de vrije ruimte opnieuw. **Volledig herstel na verwijdering** vereist dat je eerst de ontbrekende gewichten terugzet en verifieert. Is de oude `.venv` in fase 7 verwijderd, herstel die dan op het oorspronkelijke pad met de vastgelegde pakketversies en de gearchiveerde lokale builds. Herstel daarna de oude code, unit en configuraties met de oorspronkelijke profielen. Voer bij herstel van de unit `systemctl --user daemon-reload` uit vóór de herstart. Controleer daarna de interpreter en de profielen.
 
 ### 7. Verklein de Python-omgeving van llm-pool
 
@@ -109,51 +109,57 @@ Stel de nieuwe interpreter in voor `ExecStart` in `deploy/systemd/llm-pool.servi
 
 **Herstel** — bewaar de vorige omgeving en het geaccepteerde herstelpunt uit fase 5. Herstel bij fouten die omgeving, code, unit en configuraties met 22 profielen. Behoud latere, onafhankelijke lokale wijzigingen. Voer opnieuw `systemctl --user daemon-reload` uit bij herstel van de unit en controleer de herstart.
 
-Leg vóór verwijdering van de oude `.venv` de Python-versie, alle geïnstalleerde pakketversies en de bronnen van de gebruikte wheels vast. Bewaar dit overzicht afgeschermd buiten Git, zonder inloggegevens. `pyproject.toml` vermeldt niet alle afhankelijkheden van de oude adapters. Controleer of je de omgeving met deze gegevens kunt herstellen. Bewaar de oude omgeving tot herstel mogelijk is en de verwijdering is goedgekeurd.
+Leg vóór verwijdering van de oude `.venv` de Python-versie, alle geïnstalleerde pakketversies en de bronnen van de gebruikte wheels vast. Bewaar dit overzicht afgeschermd buiten Git, zonder inloggegevens. `pyproject.toml` vermeldt niet alle afhankelijkheden van de oude adapters.
 
-De huidige `.venv` beslaat 9,5 GB. Trek de ruimte voor de nieuwe omgeving en extra runtimes af van de vrijgekomen ruimte. Deze nettowinst valt buiten de 114,6 GB aan modelbestanden.
+Archiveer ook lokaal gebouwde pakketten, inclusief de native bibliotheken en de bijbehorende `.dist-info`-mappen. De bronmap van `llama-cpp-python` 0.3.20 is verdwenen. Het versienummer alleen identificeert de geïnstalleerde CUDA-build niet. Bewaar het archief afgeschermd buiten Git. Test het herstel in een aparte omgeving en controleer of `llama_cpp` daar de gearchiveerde CUDA-bibliotheken laadt. Verwijder de oude omgeving pas na geslaagd herstel en akkoord.
 
-## Geschatte LOC-besparing per fase
+De huidige `.venv` beslaat 9,5 GB. Trek de ruimte voor de nieuwe omgeving, extra runtimes en het herstelarchief af van de vrijgekomen ruimte. Deze nettowinst valt buiten de 114,6 GB aan modelbestanden.
 
-| Fase | Service | Tests | Totaal |
-| --- | ---: | ---: | ---: |
-| 0 · Nulmeting | 0 | 0 | 0 |
-| 1 · CT2 | 320 | 375–415 | 695–735 |
-| 2 · ExLlamaV3 | 545 | 460 | 1.005 |
-| 3 · llama_cpp | 815 | 1.090–1.200 | 1.905–2.015 |
-| 4 · vLLM en gedeelde code | 810 | 545–555 | 1.355–1.365 |
-| 5 · Ingebruikname | 0 | 0 | 0 |
-| 6 · Modelbestanden | 0 | 0 | 0 |
-| 7 · Python-omgeving | 0 | 0 | 0 |
-| **Totaal** | **2.490** | **2.470–2.630** | **4.960–5.120** |
+## LOC per fase
 
-De telling op `main` bij `6fdf6b5` omvat 12.019 fysieke Python-regels in `app/` en 13.389 in `tests/`, inclusief witregels en commentaar. De schatting komt uit op **20,7% van de servicecode**, **18,4–19,6% van de tests** en **19,5–20,2% van alle Python-regels**. JSON, documentatie en deploymentbestanden vallen buiten de telling.
+Volg de [telregels van OmniChat](https://github.com/Bobcat/omni-chat/blob/24eb44e252768ad6f69d624e258734be299299d0/docs/chat-inspector.md#lines-of-code-by-phase). Het productietotaal omvat de door Git gevolgde Python-code in `app/`. Sla lege regels, regels met alleen commentaar, gegenereerde code en meegeleverde code van derden over. Een regel met code en commentaar telt één keer. Tel `tests/` op dezelfde manier en rapporteer die regels apart.
 
-De vier adapters beslaan 1.949 regels. Hun eigen tests en de vLLM-smoketest beslaan 1.758 regels. De rest is geschat op basis van blokken in gedeelde bestanden. Gedeelde functies tellen pas mee zodra de laatste gebruiker ervan verdwijnt. De bandbreedte hangt vooral af van hoeveel bestaande tests voor de router en de beheer-API kunnen worden hergebruikt. De schattingen dateren van vóór het besluit om `beam_size` en de twee taalvelden te schrappen. Ook de extra validatie en regressietests kunnen de nettobesparing veranderen.
+### Geschatte verandering
+
+Elke kolom geeft de nettoverandering ten opzichte van de vorige fase. Houd de schattingen vast zodra de uitvoering begint.
+
+| Fase | Service Δ | Tests Δ |
+| --- | ---: | ---: |
+| 0 · Nulmeting | 0 | 0 |
+| 1 · CT2 | −360 tot −345 | −325 tot −265 |
+| 2 · ExLlamaV3 | −510 tot −495 | −365 tot −310 |
+| 3 · llama_cpp | −760 tot −745 | −1.025 tot −925 |
+| 4 · vLLM en gedeelde code | −750 tot −735 | −455 tot −410 |
+| 5 · Ingebruikname | 0 | 0 |
+| 6 · Modelbestanden | 0 | 0 |
+| 7 · Python-omgeving | 0 | 0 |
+| **Totaal** | **−2.380 tot −2.320** | **−2.170 tot −1.910** |
+
+De vier adapters beslaan 1.800 regels servicecode. Hun eigen tests en de vLLM-smoketest beslaan 1.486 regels testcode. Voor de rest zijn de vervallende blokken in gedeelde bestanden geteld, inclusief `beam_size` en de twee taalvelden. De raming houdt rekening met de nieuwe validatie en regressietests. Gedeelde functies tellen pas mee zodra de laatste gebruiker verdwijnt. De geschatte afname van de testcode (16,1–18,3%) hangt vooral af van het hergebruik van router- en API-tests.
 
 In een simulatie met de bestaande configuratielader bleven de instellingen van de resterende profielen per fase gelijk op de behouden velden. De samengevoegde testcatalogus na fase 4 bevatte 22 profielen met nul automatische starts. De controles met draaiende modellen volgen tijdens de uitvoering.
 
-## Gemeten LOC per fase
+### Gemeten totalen
 
-Houd de uitgangsmeting en de schattingen vast. Tel op de beoordeelde commit alle fysieke regels van de door Git gevolgde Python-bestanden in `app/` en `tests/`, inclusief witregels en commentaar. Voer vanuit de hoofdmap van de repository de volgende telling uit voor service, tests en totaal. Stel `rev` voor elke fase in op de beoordeelde commit.
+Houd de uitgangsmeting vast. Voer vanuit de hoofdmap van de repository beide tellingen uit op de beoordeelde commit. Vervang `rev` per fase door de hash van die commit. De uitgangsversie bevat in deze mappen geen gegenereerde Python-code of code van derden. Sluit zulke bestanden uit als ze er later bij komen.
 
 ```sh
 rev=6fdf6b50027058ba7e8576867817179e1bde577f
-git grep -h '^' "$rev" -- 'app/*.py' | wc -l
-git grep -h '^' "$rev" -- 'tests/*.py' | wc -l
-git grep -h '^' "$rev" -- 'app/*.py' 'tests/*.py' | wc -l
+patroon='^[[:space:]]*[^#[:space:]]'
+git grep -hE "$patroon" "$rev" -- 'app/*.py' | wc -l
+git grep -hE "$patroon" "$rev" -- 'tests/*.py' | wc -l
 ```
 
 Vul na goedkeuring van een fase de nieuwe totalen in met de nettoverandering sinds de vorige meting tussen haakjes. Gebruik een minteken voor afname, een plusteken voor groei en `(0)` bij een ongewijzigd aantal. Laat open fasen leeg. Link de beoordeelde commits, inclusief reviewcorrecties. Noteer wijzigingen buiten de migratie apart zodat ze de vergelijking met de schatting niet vertekenen.
 
-| Fase | Service LOC (Δ) | Tests LOC (Δ) | Totaal LOC (Δ) | Commits |
-| --- | ---: | ---: | ---: | --- |
-| Uitgangsmeting | 12.019 | 13.389 | 25.408 | [`6fdf6b5`](https://github.com/Bobcat/llm-pool/commit/6fdf6b50027058ba7e8576867817179e1bde577f) |
-| 0 · Nulmeting | | | | |
-| 1 · CT2 | | | | |
-| 2 · ExLlamaV3 | | | | |
-| 3 · llama_cpp | | | | |
-| 4 · vLLM en gedeelde code | | | | |
-| 5 · Ingebruikname | | | | |
-| 6 · Modelbestanden | | | | |
-| 7 · Python-omgeving | | | | |
+| Fase | Service LOC (Δ) | Tests LOC (Δ) | Commits |
+| --- | ---: | ---: | --- |
+| Uitgangsmeting | 11.063 | 11.889 | [`6fdf6b5`](https://github.com/Bobcat/llm-pool/commit/6fdf6b50027058ba7e8576867817179e1bde577f) |
+| 0 · Nulmeting | | | |
+| 1 · CT2 | | | |
+| 2 · ExLlamaV3 | | | |
+| 3 · llama_cpp | | | |
+| 4 · vLLM en gedeelde code | | | |
+| 5 · Ingebruikname | | | |
+| 6 · Modelbestanden | | | |
+| 7 · Python-omgeving | | | |
