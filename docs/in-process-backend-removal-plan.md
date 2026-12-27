@@ -155,7 +155,7 @@ Vul na goedkeuring van een fase de nieuwe totalen in met de nettoverandering sin
 | Fase | Service LOC (Δ) | Tests LOC (Δ) | Commits |
 | --- | ---: | ---: | --- |
 | Uitgangsmeting | 11.063 | 11.889 | [`6fdf6b5`](https://github.com/Bobcat/llm-pool/commit/6fdf6b50027058ba7e8576867817179e1bde577f) |
-| 0 · Nulmeting | | | |
+| 0 · Nulmeting | 11.063 (0) | 11.889 (0) | [`958b2bd`](https://github.com/Bobcat/llm-pool/commit/958b2bd7ed54befa8cb41091893b1838aaeed18c) |
 | 1 · CT2 | | | |
 | 2 · ExLlamaV3 | | | |
 | 3 · llama_cpp | | | |
@@ -163,3 +163,5 @@ Vul na goedkeuring van een fase de nieuwe totalen in met de nettoverandering sin
 | 5 · Ingebruikname | | | |
 | 6 · Modelbestanden | | | |
 | 7 · Python-omgeving | | | |
+
+**Fase 0.** Op `958b2bd` slaagden alle 349 tests, waaronder 42 API-tests. Er zijn geen tests overgeslagen. De basiscatalogus bevatte 30 profielen en de samengevoegde catalogus 35. Alleen `phi-4-ct2-int8` erfde de standaardbackend. De lokale configuratie bevatte geen override voor dat profiel. De meting omvat geen laadproeven met echte modellen.
