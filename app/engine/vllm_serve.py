@@ -421,7 +421,7 @@ class VllmServeEngine:
             payload["skip_special_tokens"] = request.decoding.skip_special_tokens
         if request.tools:
             payload["tools"] = [tool.model_dump() for tool in request.tools]
-            payload["tool_choice"] = "auto"
+            payload["tool_choice"] = request.tool_choice
             payload["parallel_tool_calls"] = request.parallel_tool_calls
         prompt_format = runtime.config.prompt_format
         if prompt_format in _THINKING_CONTROL_PROMPT_FORMATS["vllm_serve"] and enable_thinking is not None:

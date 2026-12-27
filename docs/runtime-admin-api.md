@@ -232,7 +232,9 @@ absent. The pool preserves whitespace and never retries to obtain a prompt.
 
 Check `capabilities.tool_calling` on `GET /v1/admin/models`. Requests with
 tool definitions or tool history require `stream: true`, including the
-request for a final answer after the client stops offering tools.
+request for a final answer. To close all tools, send the same definitions
+with `"tool_choice": "none"` to `POST /v1/responses`. The default is `"auto"`.
+Both `vllm_serve` and `openai_remote` forward `"none"` when definitions are present.
 
 The client reads `capabilities.tool_loop_reasoning` and applies it to all
 earlier assistant messages with tool calls in the current user turn.

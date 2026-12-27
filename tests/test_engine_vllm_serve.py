@@ -366,10 +366,13 @@ class VllmServeEngineTests(unittest.TestCase):
             "type": "function",
             "function": {"name": "search", "description": "Search", "parameters": {}},
         }
+        with self.assertRaisesRegex(ValueError, "tool_choice"):
+            ResponseRequest(model="gemma4", input="Hello", tools=[definition], tool_choice="required")
         for options, tools in (
             ({}, [definition]),
             ({"parallel_tool_calls": False}, [definition]),
-            ({"parallel_tool_calls": True}, []),
+            ({"tool_choice": "none"}, [definition]),
+            ({"parallel_tool_calls": True, "tool_choice": "none"}, []),
         ):
             with self.subTest(options=options, has_tools=bool(tools)):
                 request = ResponseRequest(model="gemma4", input="Hello", stream=True, tools=tools, **options)
@@ -383,6 +386,8 @@ class VllmServeEngineTests(unittest.TestCase):
 
                 payload = captured["payload"]
                 if tools:
+                    self.assertEqual(payload["tools"], tools)
+                    self.assertEqual(payload["tool_choice"], options.get("tool_choice", "auto"))
                     self.assertIs(payload["parallel_tool_calls"], False)
                 else:
                     self.assertTrue({"tools", "tool_choice", "parallel_tool_calls"}.isdisjoint(payload))

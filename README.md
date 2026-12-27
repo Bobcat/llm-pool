@@ -275,6 +275,7 @@ A remote provider may still bill for submitted work.
 | `input` | `string \| array` | conditional | none | Single-turn input. Provide either `input` or `messages`. |
 | `messages` | `array` | conditional | none | Multi-turn conversation. The final message has role `user` or, for tool-enabled streaming models, `tool`. See `capabilities.multi_turn`. |
 | `tools` | `array` | no | `[]` | Function definitions for native SSE. Requires `stream: true` and `capabilities.tool_calling`. |
+| `tool_choice` | `string` | no | `"auto"` | With `tools`, use `"auto"` to allow calls or `"none"` to request an answer without calls. |
 | `parallel_tool_calls` | `boolean` | no | `false` | Set to `true` to allow more than one call per response when `tools` is set. |
 | `instructions` | `string \| null` | no | `null` | System prompt or high-level guidance. Without it, or when empty, `vllm_serve`, `llama_server`, `sglang_serve`, `trtllm_serve`, `openai_remote` and `anthropic_remote` send no system prompt; the in-process backends (`vllm`, `llama_cpp`, `ct2`, `exllamav3`) send a fixed one, and a model's chat template may add its own default. Omit for `translategemma_template`. |
 | `source_lang_code` | `string \| null` | no | `null` | Source language for translation models. For `translategemma_template`, omit it or use `"auto"`/`"mixed"` to translate mixed-source input. |
@@ -463,8 +464,10 @@ When `response.completed` contains `tool_calls`, append one `assistant` message
 to `messages`. Copy `output_text` to `content`, even when empty, and include
 the entire `tool_calls` array. Append one `tool` message per call with the
 matching `tool_call_id` and the result as string `content`. Keep these messages
-in every subsequent request for this user turn. Include `tools` only if the
-model may call another tool.
+in every subsequent request for this user turn. For the final answer, you can keep
+the same `tools` and set `"tool_choice": "none"`. This can help reuse a cached
+prompt prefix. Providers may render the prompt differently. The client must
+still reject any calls it receives after closing the tools.
 
 The model setting `tool_loop_reasoning` tells clients when to include earlier
 reasoning in the same turn. Read it from `capabilities.tool_loop_reasoning`

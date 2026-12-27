@@ -288,6 +288,8 @@ class OpenAIRemoteEngine:
             payload["stop"] = decoding.stop
         if request.tools:
             payload["tools"] = [tool.model_dump() for tool in request.tools]
+            if request.tool_choice == "none":
+                payload["tool_choice"] = "none"
         if remote_thinking is not None:
             payload["thinking"] = {"type": remote_thinking}
         if request.reasoning_effort is not None:
