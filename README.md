@@ -34,8 +34,6 @@ how much work may wait in a queue.
 - [Runtime Model](#runtime-model)
 - [Configuration](#configuration)
 - [Client Fairness](#client-fairness)
-- [In-process Backends](#in-process-backends) — vLLM
-  - [vLLM](#vllm)
 - [Pool-managed Backends](#pool-managed-backends) — llama_server, vllm_serve, trtllm_serve, sglang_serve
   - [llama_server](#llama_server)
   - [vllm_serve](#vllm_serve)
@@ -63,7 +61,7 @@ how much work may wait in a queue.
 ## What It Does
 
 - exposes one inference API for multiple model runtimes
-- supports GGUF through managed `llama-server`, in-process vLLM, managed `vllm serve`, and managed TensorRT-LLM backends
+- runs local models through managed llama.cpp, vLLM, TensorRT-LLM and SGLang servers
 - calls remote OpenAI-compatible models only when a request explicitly allows remote execution
 - accepts text input everywhere, image and audio input on models that advertise those capabilities, and document files on explicitly configured remote models
 - supports single-turn `input` requests and backend-dependent multi-turn `messages` requests
@@ -103,9 +101,8 @@ The names above describe the local project family. This repo should remain usabl
 | `app/config.py` | Settings model, JSON loading, local override merge, and config coercion. |
 | `app/engine/router.py` | Runtime registry, load/unload orchestration, scheduler integration, admin payloads. |
 | `app/engine/scheduler.py` | Per-model weighted fairness queues, target-inflight scheduling, and replica dispatch. |
-| `app/engine/common.py` | Shared backend metadata, capability helpers, stop strings, GPU memory helpers. |
+| `app/engine/common.py` | Shared backend metadata, capability helpers and GPU memory helpers. |
 | `app/engine/llama_server.py` | Managed native `llama-server` subprocess adapter. |
-| `app/engine/vllm.py` | In-process vLLM adapter. |
 | `app/engine/vllm_serve.py` | Managed `vllm serve` subprocess adapter. |
 | `app/engine/trtllm_serve.py` | Managed `trtllm-serve` subprocess adapter. |
 | `app/engine/sglang_serve.py` | Managed `sglang serve` subprocess adapter. |
@@ -131,13 +128,12 @@ At runtime:
 - a model must be known in the merged settings before the admin API can load it.
 - backend-specific load overrides are accepted for supported runtime knobs, but are temporary.
 
-A runtime model currently runs in one of three different shapes:
+The pool starts and stops a local server for each loaded replica using
+`llama_server`, `vllm_serve`, `trtllm_serve` or `sglang_serve`. The server
+owns the model weights and GPU memory. The scheduler stays in the API process.
 
-- in-process Python runtime for vLLM
-- managed local subprocess runtimes: `llama_server`, `vllm_serve`, `trtllm_serve`, `sglang_serve`
-- remote upstream API runtimes: `openai_remote`, `anthropic_remote`
-
-The managed subprocess backends are useful when native upstream dependencies, CUDA libraries, or backend build variants should be isolated from the main Python API process.
+For `openai_remote` and `anthropic_remote` the pool sends requests to a
+remote provider.
 
 ## API Surface
 
@@ -274,7 +270,7 @@ A remote provider may still bill for submitted work.
 | `tools` | `array` | no | `[]` | Function definitions for native SSE. Requires `stream: true` and `capabilities.tool_calling`. |
 | `tool_choice` | `string` | no | `"auto"` | With `tools`, use `"auto"` to allow calls or `"none"` to request an answer without calls. |
 | `parallel_tool_calls` | `boolean` | no | `false` | Set to `true` to allow more than one call per response when `tools` is set. |
-| `instructions` | `string \| null` | no | `null` | System prompt or high-level guidance. When omitted or empty, only in-process `vllm` supplies a fixed system prompt. A model template can add its own default. |
+| `instructions` | `string \| null` | no | `null` | System prompt or high-level guidance. If omitted or empty, the pool adds no system prompt. A model template can add its own default. |
 | `allow_remote` | `boolean` | no | `false` | Must be `true` for all remote models. |
 | `fairness_key` | `string \| null` | no | `null` | Stable client or work-category name. It is trimmed and limited to 128 characters. Requests without a key share one queue. |
 | `prompt_cache_key` | `string \| null` | no | `null` | Stable conversation or task key used as a remote prompt-cache hint. It is forwarded only when the selected remote model opts in. It does not replace `messages`. |
@@ -301,7 +297,7 @@ Supported `decoding` fields:
 | Field | Type | Notes |
 | --- | --- | --- |
 | `use_recommended` | `bool` | Use the model's [sampling profile](docs/runtime-admin-api.md#model-specific-sampling) for the selected thinking level. Defaults to `false`. Supported by `vllm_serve` and `openai_remote`. |
-| `top_k` | `int` | Used by `trtllm_serve`, `sglang_serve`, vLLM, and `vllm_serve`. Ignored by `llama_server` and `anthropic_remote`. See below for `openai_remote`. |
+| `top_k` | `int` | Used by `trtllm_serve`, `sglang_serve`, and `vllm_serve`. Ignored by `llama_server` and `anthropic_remote`. See below for `openai_remote`. |
 | `top_p` | `float` | Sampling control where supported. |
 | `min_p` | `float` | Minimum probability relative to the most likely token, from 0 to 1. Supported only by `vllm_serve`. |
 | `temperature` | `float` | Sampling control where supported. |
@@ -309,7 +305,7 @@ Supported `decoding` fields:
 | `skip_special_tokens` | `bool` | Forwarded only by `vllm_serve`; `false` keeps special tokens in the output text. Other backends return `400 skip_special_tokens_unsupported`. No `engine.decoding` default; omitted, vLLM drops them. |
 | `repetition_penalty` | `float` | Repetition penalty where supported. `vllm_serve` forwards it only with `use_recommended: true`. |
 | `max_tokens` | `int` | Output limit for one request, including reasoning tokens. Check `capabilities.max_output_tokens` in `GET /v1/admin/models`. The default ceiling is 4,096. A `vllm_serve` profile can allow up to 8,192. |
-| `stop` | `list[string]` | Extra stop strings merged with model-format stop strings where applicable. |
+| `stop` | `list[string]` | A nonempty list replaces `engine.decoding.stop` for this request. An empty or omitted list uses the configured default. |
 
 With `use_recommended: true`, explicit sampling values override the selected
 profile. The upstream server supplies any missing values. Output limits and
@@ -402,7 +398,7 @@ Important behavior:
 - A model declares image or audio support with values such as `"modalities": ["text", "image", "audio"]`; the default is `["text"]`.
 - Text-only models reject image content with `modality_unsupported`.
 - Models without configured file support reject file content with `file_input_unsupported`.
-- `llama_server`, vLLM, `vllm_serve`, `trtllm_serve`, `sglang_serve`, and remote OpenAI-compatible vision models are the current intended vision paths.
+- `llama_server`, `vllm_serve`, `trtllm_serve`, `sglang_serve`, and remote OpenAI-compatible vision models are the current intended vision paths.
 - `vllm_serve` is the supported local audio path; clients should send audio only when the model advertises that modality.
 - A text-only content array is accepted by text backends and concatenated into one prompt.
 
@@ -443,7 +439,6 @@ Current support:
 - `openai_remote`: multi-turn text, image, and configured document-file input.
 - `trtllm_serve`: multi-turn text and image, depending on model capabilities.
 - `sglang_serve`: multi-turn text and image, depending on model capabilities.
-- `vllm`: multi-turn text and image, depending on model capabilities.
 - `vllm_serve`: multi-turn text, image, and audio, depending on model capabilities.
 
 ## Tool calling
@@ -513,10 +508,16 @@ Set `backend` explicitly on every model in the catalog. The shipped
 configuration no longer sets `engine.backend`. If both fields are absent,
 a model with a path falls back to the test stub, which echoes the input.
 
-Before upgrading, remove local ExLlamaV3 profiles and obsolete `device`
-and `exllama_*` settings. Remove retired options from saved load requests.
-The [admin load endpoint](docs/runtime-admin-api.md#post-v1adminmodelsmodel_nameload)
+Before upgrading, remove local profiles and overrides for `ct2`,
+`exllamav3`, `llama_cpp` and `vllm`. Remove obsolete `device`, `exllama_*`
+and `gguf_*` settings. Keep the `vllm_*` settings used by `vllm_serve`.
+
+Update saved load requests to omit retired options. The
+[admin load endpoint](docs/runtime-admin-api.md#post-v1adminmodelsmodel_nameload)
 rejects unknown fields with HTTP 422, even alongside a valid option.
+Saved inference requests containing `decoding.beam_size`, `source_lang_code`
+or `target_lang_code` also get HTTP 422. For translation, send the text in
+`input` and the translation instructions in `instructions`.
 
 Top-level settings can define:
 
@@ -547,8 +548,7 @@ Common model fields:
 Backends add their own fields:
 
 - `llama_server`: binary, host, port, library path, context, GPU layers, flash attention, `mmproj`, image token budget, MTP/speculative decoding, reasoning, and extra native args
-- vLLM: model id/path, dtype, KV cache, model length, tensor parallelism, multimodal limits, processor kwargs, speculative decoding
-- `vllm_serve`: the same vLLM model/runtime fields plus binary path, host, port, library path, environment, API key, timeout, and extra CLI args; `thinking_token_budget_max` advertises a Gemma4 thinking budget sent as vLLM's top-level `thinking_token_budget` request field and requires `--reasoning-parser`; `reasoning_efforts` must use vLLM's `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max` values
+- `vllm_serve`: model ID or path, dtype, KV cache, context length, tensor parallelism, multimodal limits, processor options, speculative decoding, binary path, host, port, library path, environment, API key, timeout and extra CLI arguments. `thinking_token_budget_max` advertises a Gemma4 budget sent as `thinking_token_budget` and requires `--reasoning-parser`. `reasoning_efforts` must use vLLM's `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max` values
 - `trtllm_serve`: model id/path, sequence and batch limits, absolute KV-cache budget and dtype, chunked prefill, binary path, host, port, library path, environment, TensorRT-LLM config file, reasoning and tool parsers, timeouts, and extra CLI args
 - `sglang_serve`: model id/path, context and cache limits, MTP settings, binary path, host, port, library path, environment, reasoning and tool parsers, timeouts, and extra CLI args
 - remote OpenAI-compatible: base URL, API key env var, upstream model name, timeout, retry, thinking, prompt-cache opt-in, and provider-specific file settings
@@ -661,59 +661,6 @@ with code `fairness_key_queue_full` or `executor_queue_full`.
 Each key gets a separate share. Keep the set of keys small and stable. See
 [client-fairness-notes.md](docs/client-fairness-notes.md) for implementation
 details and limitations.
-
-## In-process Backends
-
-In-process vLLM shares Python, PyTorch and CUDA libraries with the API. To use a separate environment, configure [`vllm_serve`](#vllm_serve).
-
-### vLLM
-
-The `vllm` backend runs vLLM in-process through `AsyncLLMEngine` on a dedicated event-loop thread. It does not start a separate `vllm serve` process.
-
-Example:
-
-```json
-{
-  "engine": {
-    "models": {
-      "qwen2.5-vl-3b": {
-        "backend": "vllm",
-        "model_path": null,
-        "prompt_format": "generic",
-        "modalities": ["text", "image"],
-        "vllm_model": "Qwen/Qwen2.5-VL-3B-Instruct",
-        "vllm_dtype": "bfloat16",
-        "vllm_gpu_memory_utilization": 0.01,
-        "vllm_kv_cache_memory_bytes": 1073741824,
-        "vllm_max_model_len": 12288,
-        "vllm_limit_mm_per_prompt": {
-          "image": 1
-        },
-        "vllm_mm_processor_kwargs": {
-          "max_pixels": 4014080
-        },
-        "enabled": false
-      }
-    }
-  }
-}
-```
-
-Notes:
-
-- `vllm_model` is the Hugging Face model id or local path used by vLLM.
-- `model_path` is not required for vLLM.
-- `vllm_max_model_len` must cover text tokens plus image tokens.
-- Prefer a very low `vllm_gpu_memory_utilization` and set `vllm_kv_cache_memory_bytes` explicitly, so vLLM does not reserve most free VRAM just because it is available.
-- `vllm_kv_cache_memory_bytes`, when set, manually controls KV cache size and takes precedence over sizing derived from `vllm_gpu_memory_utilization`.
-- `vllm_limit_mm_per_prompt` caps multimodal items per request.
-- `vllm_mm_processor_kwargs` is passed through to the model processor. For some vision models this is where image token budgets are bounded.
-- vLLM speculative decoding fields are wired to `speculative_config`.
-- vLLM dependencies are heavy and imported lazily only when a vLLM model is loaded.
-
-Blackwell runtime note:
-
-- On Blackwell GPUs with an older CUDA toolkit, flashinfer's JIT sampler may target an unsupported architecture. The backend sets `VLLM_USE_FLASHINFER_SAMPLER=0` by default before importing vLLM, unless the environment already sets it.
 
 ## Pool-managed Backends
 
@@ -1213,7 +1160,7 @@ Hardware:
 
 On repeated image caption/OCR-style prompts with local vision models:
 
-- NVIDIA NVFP4 in-process vLLM version before MTP tuning: about 175 tok/s observed
+- Historical measurement with the retired in-process vLLM backend on NVIDIA NVFP4 before MTP tuning, about 175 tok/s observed
 - Unsloth UD-Q5_K_S GGUF through managed `llama_server` with MTP tuning: 400+ tok/s observed after warmup
 - NVIDIA NVFP4 through managed `vllm_serve` with Gemma 4 assistant MTP: 430+ tok/s observed after warmup on the document-structure OCR prompt below
 - Qwen 3.6 35B A3B NVFP4 through managed `vllm_serve` with MTP: around 500 tok/s observed with `vllm_num_speculative_tokens: 8`; other speculative-token values were not tested
@@ -1264,10 +1211,10 @@ pip install -e .
 python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8011
 ```
 
-Heavy backend dependencies are loaded lazily. Install the dependencies for the backends you intend to run:
+The API process needs no local inference libraries. Install each local server
+in its own environment and configure its executable path in the model profile.
 
 - a native `llama-server` binary for `llama_server`
-- vLLM and its CUDA/PyTorch stack for `vllm`
 - a `vllm` executable and matching CUDA/PyTorch environment for `vllm_serve`
 - a `trtllm-serve` executable and matching CUDA/OpenMPI environment for `trtllm_serve`
 - an `sglang` executable and matching CUDA/PyTorch environment for `sglang_serve`

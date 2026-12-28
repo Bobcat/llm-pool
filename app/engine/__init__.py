@@ -2,11 +2,8 @@ from __future__ import annotations
 
 from .common import LOGGER
 from .common import BackendExecutionError
-from .common import _empty_cuda_allocator_cache
 from .common import _estimate_model_artifact_size_mib
 from .common import _exception_message
-from .common import _merge_stop_strings
-from .common import _native_stop_strings
 from .common import _query_gpu_memory
 from .common import _query_primary_gpu_used_mib
 from .common import ModelRuntimeState
@@ -28,8 +25,6 @@ from .sglang_serve import SglangServeModelRuntime
 from .stub import StubEngine
 from .trtllm_serve import TrtllmServeEngine
 from .trtllm_serve import TrtllmServeModelRuntime
-from .vllm import VllmEngine
-from .vllm import VllmModelRuntime
 from .vllm_serve import VllmServeEngine
 from .vllm_serve import VllmServeModelRuntime
 

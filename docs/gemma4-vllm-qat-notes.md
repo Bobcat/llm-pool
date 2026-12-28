@@ -1,10 +1,8 @@
 # Gemma 4 vLLM QAT Notes
 
-This note records the current status of Gemma 4 QAT checkpoints with the
-in-process `vllm` backend.
-
-Status: blocked for the official Google 12B QAT checkpoint on the current
-runtime.
+This historical test used the retired in-process `vllm` backend. The official
+Google 12B QAT checkpoint failed during warmup on that runtime. The test
+does not establish whether the checkpoint works with `vllm_serve`.
 
 Checked on 2026-06-09:
 

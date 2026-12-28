@@ -9,7 +9,6 @@ Current reality note:
 - the first aggregate public-model replica MVP is now implemented
 - one public model may load multiple identical replicas
 - admin remains aggregate per public model
-- local runtime capability is still clamped to one in-flight request per replica except where a backend explicitly reports more capacity
 - `llama_server`, `trtllm_serve`, `sglang_serve`, and `vllm_serve` report configured `target_inflight` as scheduler capacity and map it to their requested native concurrency limit
 - one public model's replicas share the same per-key fairness queue and
   slot-time history

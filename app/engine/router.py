@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import replace
-import gc
 from importlib import import_module
 import threading
 import time
@@ -14,7 +13,6 @@ from app.schemas import ResponseMetrics
 from app.schemas import ResponseRequest
 
 from .common import LOGGER
-from .common import _empty_cuda_allocator_cache
 from .common import _estimate_model_artifact_size_mib
 from .common import _exception_message
 from .common import _load_constraints_for_backend
@@ -929,26 +927,12 @@ class ModelRouterEngine:
         return 1
 
     def _cleanup_runtime(self, runtime: object | None) -> None:
-        if runtime is None:
-            _empty_cuda_allocator_cache()
-            gc.collect()
-            return
-
         close_runtime = getattr(runtime, "close", None)
         if callable(close_runtime):
             try:
                 close_runtime()
             except Exception:
                 LOGGER.warning("Failed to close runtime during cleanup.", exc_info=True)
-
-        if hasattr(runtime, "tokenizer"):
-            try:
-                runtime.tokenizer = None
-            except Exception:
-                pass
-
-        _empty_cuda_allocator_cache()
-        gc.collect()
 
     def _lifecycle_error_code(self, lifecycle: str) -> str:
         if lifecycle == "loading":
@@ -1071,7 +1055,7 @@ class ModelRouterEngine:
             if not load_override:
                 return model_settings
 
-        if resolved_backend in {"vllm", "vllm_serve"}:
+        if resolved_backend == "vllm_serve":
             unsupported = sorted(
                 field_name
                 for field_name in load_override
@@ -1400,8 +1384,6 @@ class ModelRouterEngine:
             return engine_module.SglangServeEngine(settings)
         if backend == "trtllm_serve":
             return engine_module.TrtllmServeEngine(settings)
-        if backend == "vllm":
-            return engine_module.VllmEngine(settings)
         if backend == "vllm_serve":
             return engine_module.VllmServeEngine(settings)
         if backend == "stub":

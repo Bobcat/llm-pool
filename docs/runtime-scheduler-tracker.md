@@ -12,7 +12,7 @@ Current reality note:
 - per-model weighted client fairness is implemented with per-key FIFO buckets,
   measured slot-time, and a work-conserving soft inflight cap
 - per-key and per-executor pending limits provide bounded backpressure
-- local runtime capability is still effectively `1` in-flight request per replica except for `openai_remote` and the managed local server backends, which can use configured `target_inflight`
+- managed servers and remote providers use the configured `target_inflight` per replica
 - `llama_server`, `trtllm_serve`, `sglang_serve`, and `vllm_serve` use the same scheduler/executor path; their native subprocess lifecycles are backend-owned, not the general runtime-subprocess design from `runtime-subprocess-notes.md`
 - each managed local server maps `target_inflight` to its requested native concurrency limit
 
@@ -105,11 +105,8 @@ In the current in-process implementation, a model executor is a parent-side obje
 - one configured scheduler capacity
 - one effective scheduler capacity
 
-If subprocess isolation is introduced later, the same model executor concept should remain valid.
-Only the implementation behind the executor changes:
-
-- today: in-process runtime object
-- later: parent-side handle to one runtime subprocess
+The executor holds an adapter for each replica. Local inference runs in
+a managed server process. Remote adapters call a provider over HTTP.
 
 ## Concrete MVP Design
 

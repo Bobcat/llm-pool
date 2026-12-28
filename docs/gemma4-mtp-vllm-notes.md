@@ -1,32 +1,22 @@
 # Gemma 4 MTP vLLM Backend Notes
 
-This note captures a possible Gemma 4 MTP backend path for `llm-pool`.
+The managed [`vllm_serve` backend](../README.md#vllm_serve) runs Gemma 4 MTP.
+The original design below describes the retired in-process `vllm` adapter.
+Use the README for current configuration examples.
 
-It is a design note, not an implementation spec.
+## Managed backend and test results
 
-Status: implemented for the managed `vllm_serve` path; partially implemented for the in-process `vllm` path.
-
-Current reality note:
-
-- The `backend: "vllm"` adapter described below now exists (`app/engine/vllm.py`).
-- It runs the vLLM Python engine in-process via `AsyncLLMEngine.from_engine_args`,
-  on a dedicated event-loop thread. It does not start `vllm serve` and does not
-  call vLLM over the OpenAI-compatible HTTP API, matching the design here.
-- A separate `backend: "vllm_serve"` now exists for models that should run
-  through upstream `vllm serve` as a managed local subprocess. It reuses the
-  same `vllm_*` config fields for target model, multimodal settings, and
-  speculative/MTP config, while `vllm_serve_*` fields control the subprocess.
-- The speculative-decoding config surface from the "Config Shape" section is
-  wired: `vllm_speculative_method`, `vllm_speculative_model`, and
-  `vllm_num_speculative_tokens` are passed through to vLLM's `speculative_config`
-  for the in-process backend and to `--speculative-config` for `vllm_serve`.
+- `vllm_serve` starts a local `vllm serve` process. The `vllm_*` settings
+  configure the model, multimodal input and speculative decoding.
+  `vllm_serve_*` settings control the subprocess.
+- The adapter passes `vllm_speculative_method`, `vllm_speculative_model`
+  and `vllm_num_speculative_tokens` through `--speculative-config`.
 - Gemma 4 26B A4B NVFP4 plus the official Gemma 4 assistant checkpoint has
   been run end to end through `vllm_serve` with image input. The local
   document-structure OCR benchmark currently uses
   `vllm_num_speculative_tokens: 8`; the README records the observed sweep.
-- The NVIDIA `vllm_serve` Gemma 4 NVFP4 profile uses `target_inflight: 4`.
-  llm-pool maps it to vLLM `--max-num-seqs 4`.
-  It combines those limits with `vllm_max_model_len: 20480` and an explicit
+- The NVIDIA Gemma 4 NVFP4 test used `target_inflight: 4`
+  (vLLM `--max-num-seqs 4`) with `vllm_max_model_len: 20480` and an explicit
   2 GiB KV-cache budget. Four concurrent long text requests and four concurrent
   image-structure requests completed without preemption or request errors.
 - Beyond this note's scope, the same backend also gained multimodal (image)
@@ -35,17 +25,11 @@ Current reality note:
   native llama-server features such as `--mmproj` and MTP draft flags. That is
   a separate local backend path and does not change this note's vLLM-specific
   architecture.
-- **Not yet done / verified:** actual Gemma 4 MTP has not been run end to end
-  through the in-process `vllm` backend. The speculative path is wired but
-  untested there against real Gemma 4 target and assistant checkpoints.
-  `llm-pool` does not yet expose MTP-specific acceptance-rate metrics in its
-  own response/admin payloads, and the generic `llm-pool` runtime subprocess
-  architecture is not implemented.
-- Blackwell (SM 12.0) hosts with a CUDA toolkit < 12.9 need a small runtime
-  workaround that the backend applies automatically; see the README's vLLM
-  backend notes.
+- The pool does not expose MTP acceptance rates in responses or the admin API.
 
 ## Purpose
+
+The remaining sections record the original design for in-process inference.
 
 Gemma 4 exposes Multi-Token Prediction speculative decoding through small assistant checkpoints.
 
@@ -114,9 +98,8 @@ See `runtime-subprocess-notes.md`.
 
 ## Config Shape
 
-V1 config should keep the target model and MTP assistant explicit.
-
-Example:
+This example used the retired adapter. For a working configuration, see
+[the managed vLLM example](../README.md#vllm_serve).
 
 ```json
 {

@@ -1675,7 +1675,6 @@ class ApiTests(unittest.TestCase):
         with (
             mock.patch.object(LlamaServerEngine, "_build_runtime", side_effect=runtimes) as build,
             mock.patch("app.engine.router._query_primary_gpu_used_mib", return_value=None),
-            mock.patch("app.engine.router._empty_cuda_allocator_cache"),
             self._create_client(settings) as client,
         ):
             response = client.post("/v1/admin/models/local/load", json={"replicas": 2, **overrides})
@@ -1795,7 +1794,6 @@ class ApiTests(unittest.TestCase):
         with (
             mock.patch.object(VllmServeEngine, "_build_runtime", return_value=runtime) as build,
             mock.patch("app.engine.router._query_primary_gpu_used_mib", return_value=None),
-            mock.patch("app.engine.router._empty_cuda_allocator_cache"),
             self._create_client(settings) as client,
         ):
             response = client.post(path + "/load", json={"llama_server_n_ctx": 4096})

@@ -152,24 +152,6 @@ _BACKEND_MODEL_DEFINITION_FIELDS = {
         "remote_file_mode",
         "remote_file_purpose",
     ),
-    "vllm": (
-        "vllm_model",
-        "vllm_dtype",
-        "vllm_gpu_memory_utilization",
-        "vllm_kv_cache_memory_bytes",
-        "vllm_kv_cache_dtype",
-        "vllm_max_model_len",
-        "vllm_tensor_parallel_size",
-        "vllm_trust_remote_code",
-        "vllm_enforce_eager",
-        "vllm_limit_mm_per_prompt",
-        "vllm_mm_processor_kwargs",
-        "vllm_speculative_method",
-        "vllm_speculative_model",
-        "vllm_speculative_moe_backend",
-        "vllm_speculative_attention_backend",
-        "vllm_num_speculative_tokens",
-    ),
     "vllm_serve": (
         "vllm_model",
         "vllm_dtype",
@@ -260,7 +242,6 @@ _BACKEND_MODEL_DEFINITION_FIELDS = {
 _THINKING_CONTROL_PROMPT_FORMATS = {
     "sglang_serve": frozenset({"gemma4_template"}),
     "trtllm_serve": frozenset({"gemma4_template"}),
-    "vllm": frozenset({"gemma4_template", "qwen3_template"}),
     "vllm_serve": frozenset({"gemma4_template", "nemotron_v3_template"}),
 }
 _DEFAULT_THINKING_MODES = ("default",)
@@ -277,7 +258,6 @@ def _model_supports_multi_turn(backend: str) -> bool:
         "openai_remote",
         "sglang_serve",
         "trtllm_serve",
-        "vllm",
         "vllm_serve",
     }
 
@@ -386,25 +366,6 @@ def _resolve_request_remote_thinking(request, default: str | None) -> str | None
     return default
 
 
-def _native_stop_strings(prompt_format: str) -> list[str]:
-    if prompt_format in {"generic", "qwen3_template"}:
-        return ["<|im_end|>"]
-    if prompt_format == "gemma4_template":
-        return ["<turn|>"]
-    return []
-
-
-def _merge_stop_strings(prompt_format: str, extra_stop_tokens: list[str]) -> list[str]:
-    merged: list[str] = []
-    seen: set[str] = set()
-    for token in [*_native_stop_strings(prompt_format), *extra_stop_tokens]:
-        if token == "" or token in seen:
-            continue
-        seen.add(token)
-        merged.append(token)
-    return merged
-
-
 def _exception_message(exc: Exception) -> str:
     message = str(exc).strip()
     if message != "":
@@ -493,22 +454,6 @@ def _estimate_model_artifact_size_mib(model_path: str | None) -> int | None:
     return mib
 
 
-def _empty_cuda_allocator_cache() -> None:
-    try:
-        import torch  # type: ignore
-    except Exception:
-        return
-    try:
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-            try:
-                torch.cuda.ipc_collect()
-            except Exception:
-                pass
-    except Exception:
-        LOGGER.warning("Failed to empty CUDA allocator cache during runtime cleanup.", exc_info=True)
-
-
 def _load_constraints_for_backend(backend: str) -> dict[str, object]:
     normalized_backend = backend.strip().lower()
     common_constraints = {}
@@ -559,7 +504,7 @@ def _load_constraints_for_backend(backend: str) -> dict[str, object]:
                 "default": 0.0,
             },
         }
-    if normalized_backend in {"vllm", "vllm_serve"}:
+    if normalized_backend == "vllm_serve":
         return common_constraints | {
             "vllm_max_model_len": {
                 "kind": "integer",
