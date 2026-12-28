@@ -2,7 +2,7 @@
 
 Companion working tracker: [runtime-scheduler-tracker.md](runtime-scheduler-tracker.md)
 
-This note records the original scheduler design. The CT2 examples describe the retired adapter.
+This note records the original scheduler design. The CT2 and ExLlamaV3 examples describe retired adapters.
 
 It is intentionally a design note, not an implementation spec.
 

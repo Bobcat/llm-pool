@@ -339,8 +339,6 @@ If that boundary is kept clean, moving from local adapters to subprocess-backed 
 
 The scheduler should not know about:
 
-- ExLlama `Job`
-- ExLlama `Generator.iterate()`
 - `llama_cpp.Llama`
 - backend-specific locks
 - backend-specific tokenizer object types

@@ -16,7 +16,7 @@ It controls live runtime state only:
 Managed backend behavior:
 
 - this admin API is implemented and is the live control plane used by the workbench
-- `replicas` is a common runtime-only load override; `target_inflight` is available for `llama_server`, `openai_remote`, `vllm_serve`, `trtllm_serve`, and `sglang_serve`; backend-specific overrides are implemented for `llama_cpp`, `exllamav3`, `vllm`, `vllm_serve`, `trtllm_serve`, `sglang_serve`, and `llama_server`
+- `replicas` is a common runtime-only load override; `target_inflight` is available for `llama_server`, `openai_remote`, `vllm_serve`, `trtllm_serve`, and `sglang_serve`; backend-specific overrides are implemented for `llama_cpp`, `vllm`, `vllm_serve`, `trtllm_serve`, `sglang_serve`, and `llama_server`
 - `llama_server` load/unload starts and stops a managed native `llama-server` subprocess; binary path, model path, library path, `mmproj`, draft model path, host, port, and extra native args stay in model config
 - `vllm_serve` load/unload starts and stops a managed local `vllm serve` subprocess; binary path, target model id/path, library path, environment, host, port, API key, and extra CLI args stay in model config
 - `trtllm_serve` load/unload starts and stops a managed local `trtllm-serve` process group; binary path, target model id/path, library path, environment, host, port, TensorRT-LLM config, parser names, and extra CLI args stay in model config
@@ -66,7 +66,6 @@ The process reads this definition at startup and when the settings reload endpoi
 
 - `model_path`
 - `backend`
-- `device`
 - `prompt_format`
 - backend-specific settings
 - `enabled`
@@ -457,7 +456,7 @@ Notes:
 - `capabilities.ordered_system_messages` indicates whether the model accepts system messages in their original positions in `messages`.
 - `capabilities.tool_calling` is true for `vllm_serve` with automatic tool choice and a tool parser, or for `openai_remote` with `remote_tool_calling` enabled.
 - `capabilities.tool_loop_reasoning` tells the client when to include [reasoning from earlier tool calls](#tool-calls-and-reasoning) in the same user turn.
-- `capabilities.thinking_modes` lists accepted values for request-level `thinking`; models without a safe per-request control report only `["default"]`, while supported vLLM Gemma4/Qwen3, `vllm_serve` Gemma4 and Nemotron 3.5 Lightning, TensorRT-LLM Gemma4, SGLang Gemma4, `llama_cpp` Gemma4, ExLlamaV3 Gemma4/Qwen3, and configured remote models report `["default", "enabled", "disabled"]`
+- `capabilities.thinking_modes` lists accepted values for request-level `thinking`; models without a safe per-request control report only `["default"]`, while supported vLLM Gemma4/Qwen3, `vllm_serve` Gemma4 and Nemotron 3.5 Lightning, TensorRT-LLM Gemma4, SGLang Gemma4, `llama_cpp` Gemma4, and configured remote models report `["default", "enabled", "disabled"]`
 - `capabilities.reasoning_efforts` lists provider-defined values accepted by `reasoning_effort`; an empty list means the model has no such control
 - `capabilities.reasoning_default` gives the suggested initial selection. Configure `reasoning_default` with a value from `reasoning_efforts`. For an on/off control the pool derives the selection from the configured thinking switch. The value is `null` when no default is available. Clients send the selected value explicitly.
 - `capabilities.max_output_tokens` is the ceiling for `decoding.max_tokens`, including reasoning. It defaults to 4,096. Only `vllm_serve` accepts `engine.models.<name>.max_output_tokens` from 1 to 8,192. The pool checks the requested value or the shared decoding default before queueing. Values above the model ceiling return `400 max_tokens_out_of_range`. Values outside 1–8,192 fail request validation with HTTP 422. The model's context window can limit output further.
@@ -513,17 +512,15 @@ else:
   effective_value = definition[key]
 ```
 
-This matters in particular for `exllama_cache_quant`.
-
 Example:
 
 ```json
 {
   "load_override": {
-    "exllama_cache_quant": null
+    "gguf_type_k": null
   },
   "definition": {
-    "exllama_cache_quant": "8,8"
+    "gguf_type_k": "q8_0"
   }
 }
 ```
@@ -536,16 +533,6 @@ For `llama_cpp` GGUF cache fields, the UI may interpret the effective cache type
 - effective value `null`: use `load_constraints.<field>.default`, currently `"f16"`
 - effective value `"q8_0"`: `q8_0`
 - effective value `"q4_0"`: `q4_0`
-
-For ExLlamaV3, the UI may interpret the effective quant value as:
-
-- field absent in `load_override` and absent or `null` in `definition`: fp16
-- effective value `null`: fp16
-- effective value `"8"`: `k=8`, `v=8`
-- effective value `"8,4"`: `k=8`, `v=4`
-
-The API does not currently return separate `k_bits` and `v_bits` fields.
-The UI should parse `exllama_cache_quant` itself when it wants to display separate K/V values.
 
 #### Current `load_constraints` Shapes
 
@@ -619,43 +606,6 @@ GGUF recommended presets:
         "gguf_type_v": "q4_0"
       }
     ]
-  }
-}
-```
-
-ExLlamaV3:
-
-```json
-{
-  "exllama_cache_size": {
-    "kind": "integer",
-    "minimum": 256,
-    "step": 256
-  },
-  "exllama_max_rq_tokens": {
-    "kind": "integer",
-    "minimum": 1,
-    "step": 1
-  },
-  "exllama_cache_k_bits": {
-    "kind": "integer_or_null",
-    "minimum": 2,
-    "maximum": 8,
-    "default": null,
-    "null_means": "fp16",
-    "allowed_values": [2, 3, 4, 5, 6, 7, 8]
-  },
-  "exllama_cache_v_bits": {
-    "kind": "integer_or_null",
-    "minimum": 2,
-    "maximum": 8,
-    "default": null,
-    "null_means": "fp16",
-    "allowed_values": [2, 3, 4, 5, 6, 7, 8]
-  },
-  "exllama_cache_quant": {
-    "kind": "string_or_null",
-    "format": "<bits>|<k_bits>,<v_bits>"
   }
 }
 ```
@@ -865,34 +815,6 @@ llama-server:
 }
 ```
 
-ExLlamaV3 recommended presets:
-
-```json
-{
-  "exllama_cache_bit_pairs": {
-    "kind": "pair_presets",
-    "fields": ["exllama_cache_k_bits", "exllama_cache_v_bits"],
-    "recommended_pairs": [
-      {
-        "label": "fp16",
-        "exllama_cache_k_bits": null,
-        "exllama_cache_v_bits": null
-      },
-      {
-        "label": "8/8",
-        "exllama_cache_k_bits": 8,
-        "exllama_cache_v_bits": 8
-      },
-      {
-        "label": "8/4",
-        "exllama_cache_k_bits": 8,
-        "exllama_cache_v_bits": 4
-      }
-    ]
-  }
-}
-```
-
 The `openai_remote` backend and the test stub have no load recommendations.
 
 ```json
@@ -985,10 +907,10 @@ Loads one model that already exists in merged config.
 Rules:
 
 - `404` if `model_name` is unknown
-- `200` if the model is already `loaded` or `loading`
+- `200` if the model is already `loaded` or `loading` and the request supplies no load options
 - transition `unloaded -> loading -> loaded`
 - transition `failed -> loading -> loaded`
-- if load fails, transition to `failed` and retain `last_error`
+- if the runtime fails to start, transition to `failed` and retain `last_error`
 - an optional request body may provide `replicas` for this load, but only while the model is `unloaded` or `failed`
 - `llama_server`, `openai_remote`, `vllm_serve`, `trtllm_serve`, and `sglang_serve` also accept `target_inflight`
 - an optional request body may provide temporary backend-specific load overrides for this one live load
@@ -998,7 +920,6 @@ Supported load override fields:
 - public model: `replicas`
 - supported concurrent server backends: `target_inflight`
 - `llama_cpp`: `gguf_n_ctx`, `gguf_flash_attn`, `gguf_type_k`, `gguf_type_v`
-- ExLlamaV3: `exllama_cache_size`, `exllama_cache_quant`, `exllama_cache_k_bits`, `exllama_cache_v_bits`, `exllama_max_rq_tokens`
 - vLLM and vLLM Serve: `vllm_max_model_len`, `vllm_kv_cache_dtype`, `vllm_kv_cache_memory_bytes`, `vllm_max_pixels`, `vllm_speculative_method`, `vllm_speculative_model`, `vllm_speculative_moe_backend`, `vllm_speculative_attention_backend`, `vllm_num_speculative_tokens`
 - TensorRT-LLM Serve: `trtllm_max_seq_len`, `trtllm_kv_cache_memory_bytes`, `trtllm_max_num_tokens`, `trtllm_enable_chunked_prefill`, `trtllm_kv_cache_dtype`
 - SGLang Serve: `sglang_context_length`, `sglang_mem_fraction_static`, `sglang_max_total_tokens`, `sglang_chunked_prefill_size`, `sglang_kv_cache_dtype`, `sglang_speculative_algorithm`, `sglang_speculative_draft_model`, `sglang_speculative_num_steps`, `sglang_speculative_num_draft_tokens`, `sglang_speculative_eagle_topk`
@@ -1037,39 +958,6 @@ Example load bodies:
   "gguf_flash_attn": "auto",
   "gguf_type_k": "q8_0",
   "gguf_type_v": "q4_0"
-}
-```
-
-```json
-{
-  "exllama_cache_size": 32768,
-  "exllama_cache_quant": null,
-  "exllama_max_rq_tokens": 32768
-}
-```
-
-```json
-{
-  "exllama_cache_size": 32768,
-  "exllama_cache_quant": "8,8",
-  "exllama_max_rq_tokens": 32768
-}
-```
-
-```json
-{
-  "exllama_cache_size": 32768,
-  "exllama_cache_quant": "8,4",
-  "exllama_max_rq_tokens": 32768
-}
-```
-
-```json
-{
-  "exllama_cache_size": 32768,
-  "exllama_cache_k_bits": 8,
-  "exllama_cache_v_bits": 4,
-  "exllama_max_rq_tokens": 32768
 }
 ```
 
@@ -1178,20 +1066,6 @@ llama-server load override notes:
 - `llama_server_extra_args` must not set `--parallel`; `target_inflight` owns it.
 - Loading a `llama_server` model starts a local `llama-server` subprocess. Unloading terminates that subprocess, so VRAM is released by the native server process rather than by Python object cleanup alone.
 
-`exllama_cache_quant` format:
-
-- omitted or `null`: fp16 KV cache
-- `"<bits>"`: same quantization for K and V, for example `"8"`
-- `"<k_bits>,<v_bits>"`: separate K/V quantization, for example `"8,4"`
-
-`exllama_cache_k_bits` and `exllama_cache_v_bits` format:
-
-- both omitted: do not override the current configured value
-- both `null`: reset to fp16 KV cache
-- both integers from `2` through `8`: override K and V separately
-- they must be provided together
-- they cannot be combined with `exllama_cache_quant` in the same load request
-
 `gguf_type_k` and `gguf_type_v` format:
 
 - omitted or `null`: use the runtime default cache type
@@ -1208,8 +1082,6 @@ Upstream references for these backend-specific value sets:
 
 - `llama_cpp` GGUF cache `allowed_values` and default `f16` are based on the official `llama.cpp` server docs:
   https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
-- ExLlamaV3 `k_bits`/`v_bits` allowed range `2..8` is based on the official ExLlamaV3 README, which documents `2-8 bit cache quantization`:
-  https://github.com/turboderp-org/exllamav3
 - The conservative GGUF preset guidance above is informed by upstream llama.cpp reports that asymmetric K/V pairs can disable GPU offload in some setups:
   https://github.com/ggml-org/llama.cpp/issues/20866
 
@@ -1347,33 +1219,17 @@ Notes:
 - when `replicas` is provided, the model load is aggregate and all-or-nothing for that selected replica count
 - `replicas` and load overrides may only be changed while the model is `unloaded` or `failed`
 
-Validation behavior:
+#### Load validation
 
-- `422` means the request body failed schema validation before runtime logic ran
-  Examples:
-  `target_inflight: 0`
-  `gguf_n_ctx: 0`
-  `exllama_cache_size: 0`
-  `exllama_max_rq_tokens: 0`
-  `trtllm_kv_cache_memory_bytes: 0`
-- `400` with `code: "invalid_load_request"` means the body was structurally valid, but the values were invalid for the resolved backend or runtime rules
-  Examples:
-  `gguf_type_k: "q8-0"`
-  `gguf_type_k: "foo"`
-  sending only `exllama_cache_k_bits` without `exllama_cache_v_bits`
-  combining `exllama_cache_quant` with `exllama_cache_k_bits`/`exllama_cache_v_bits`
-  `exllama_cache_size: 8000`
-  `exllama_cache_quant: "fp16"`
-  `llama_server_spec_type: "medusa"`
-  `llama_server_spec_draft_n_max: 7`
-  `llama_server_spec_draft_p_min: 1.5`
-  `trtllm_kv_cache_dtype: "int8"`
-  sending ExLlamaV3-only fields to a llama_cpp model
-  sending llama-server-only fields to a vLLM model
-  sending load overrides while the model is already loaded and not first unloading it
-- `409` still applies for runtime state conflicts such as loading or unloading transitions
-  Examples:
-  loading a model while it is already unloading
+| HTTP status | Cause | Example |
+| --- | --- | --- |
+| 422 | The request contains an unknown field or a value outside the schema. The handler never runs. | A retired `exllama_cache_size` field, `target_inflight: 0` or `llama_server_spec_draft_n_max: 7`. |
+| 400 `invalid_load_request` | A known option is invalid for this backend or conflicts with the runtime rules. | `llama_server_n_ctx` on a `vllm_serve` model, an invalid GGUF cache type, or overrides on an already loaded model. |
+| 409 | The requested operation conflicts with a state transition. | Loading a model while it is unloading. |
+
+One invalid option rejects the entire request, including any valid options.
+Validation leaves the model state, previous error and load overrides unchanged.
+After a 400 or 422 on an unloaded model, retry with corrected options or no body.
 
 ### `POST /v1/admin/models/{model_name}/unload`
 
@@ -1420,7 +1276,6 @@ Selected fields from an unloaded response; the complete object has the same
   "definition": {
     "model_path": "/home/gunnar/models/google_gemma-4-E2B-it-Q8_0/google_gemma-4-E2B-it-Q8_0.gguf",
     "backend": "llama_cpp",
-    "device": "cuda",
     "prompt_format": "gemma4_template",
     "enabled": false,
     "replicas": 3,

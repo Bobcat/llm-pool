@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import builtins
 from concurrent.futures import CancelledError
 import importlib.util
 import sys
@@ -57,26 +56,26 @@ class ModelRouterEngineTests(unittest.TestCase):
                 backend="stub",
                 models={
                     "stub-model": ModelSettings(model_path="/models/stub"),
-                    "exl-model": ModelSettings(model_path="/models/exl3", backend="exllamav3"),
+                    "server-model": ModelSettings(model_path="/models/test.gguf", backend="llama_server"),
                 },
             ),
         )
 
-        class FakeExLlamaV3Engine:
+        class FakeLlamaServerEngine:
             def __init__(self, scoped_settings):
                 self._models = {name: object() for name in scoped_settings.engine.models}
 
             def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=f"exl3:{request.model}")
+                return EngineResult(text=f"server:{request.model}")
 
-        with mock.patch.object(engine_module, "ExLlamaV3Engine", FakeExLlamaV3Engine):
+        with mock.patch.object(engine_module, "LlamaServerEngine", FakeLlamaServerEngine):
             engine = ModelRouterEngine(settings)
             stub_result = engine.complete(ResponseRequest(model="stub-model", input="hello"))
-            exl_result = engine.complete(ResponseRequest(model="exl-model", input="hello"))
+            server_result = engine.complete(ResponseRequest(model="server-model", input="hello"))
 
         self.assertEqual(stub_result.text, "hello")
-        self.assertEqual(exl_result.text, "exl3:exl-model#1")
-        self.assertEqual(sorted(engine._models.keys()), ["exl-model#1", "stub-model#1"])
+        self.assertEqual(server_result.text, "server:server-model#1")
+        self.assertEqual(sorted(engine._models.keys()), ["server-model#1", "stub-model#1"])
 
     def test_dispatches_llama_cpp_backend(self) -> None:
         settings = AppSettings(
@@ -1056,99 +1055,6 @@ class ModelRouterEngineTests(unittest.TestCase):
         self.assertNotIn("device", payload["models"][0]["definition"])
         self.assertNotIn("exllama_cache_size", payload["models"][0]["definition"])
 
-    def test_admin_models_payload_reports_exllamav3_load_constraints(self) -> None:
-        settings = AppSettings(
-            service=ServiceSettings(),
-            engine=EngineSettings(
-                backend="exllamav3",
-                models={
-                    "exl-model": ModelSettings(model_path="/models/exl3", backend="exllamav3"),
-                },
-            ),
-        )
-
-        class FakeExLlamaV3Engine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-                self._load_errors = {}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=f"exllamav3:{request.model}")
-
-        with mock.patch.object(engine_module, "ExLlamaV3Engine", FakeExLlamaV3Engine):
-            engine = ModelRouterEngine(settings)
-
-        payload = engine.admin_models_payload()
-        self.assertEqual(
-            payload["models"][0]["load_constraints"],
-            {
-                "exllama_cache_size": {
-                    "kind": "integer",
-                    "minimum": 256,
-                    "step": 256,
-                },
-                "exllama_max_rq_tokens": {
-                    "kind": "integer",
-                    "minimum": 1,
-                    "step": 1,
-                },
-                "exllama_cache_k_bits": {
-                    "kind": "integer_or_null",
-                    "minimum": 2,
-                    "maximum": 8,
-                    "default": None,
-                    "null_means": "fp16",
-                    "allowed_values": [2, 3, 4, 5, 6, 7, 8],
-                },
-                "exllama_cache_v_bits": {
-                    "kind": "integer_or_null",
-                    "minimum": 2,
-                    "maximum": 8,
-                    "default": None,
-                    "null_means": "fp16",
-                    "allowed_values": [2, 3, 4, 5, 6, 7, 8],
-                },
-                "exllama_cache_quant": {
-                    "kind": "string_or_null",
-                    "format": "<bits>|<k_bits>,<v_bits>",
-                },
-            },
-        )
-        self.assertIn("device", payload["models"][0]["definition"])
-        self.assertIn("exllama_cache_size", payload["models"][0]["definition"])
-        self.assertIn("exllama_max_rq_tokens", payload["models"][0]["definition"])
-        self.assertEqual(
-            payload["models"][0]["load_recommendations"],
-            {
-                "exllama_cache_bit_pairs": {
-                    "kind": "pair_presets",
-                    "fields": ["exllama_cache_k_bits", "exllama_cache_v_bits"],
-                    "recommended_pairs": [
-                        {
-                            "label": "fp16",
-                            "exllama_cache_k_bits": None,
-                            "exllama_cache_v_bits": None,
-                        },
-                        {
-                            "label": "8/8",
-                            "exllama_cache_k_bits": 8,
-                            "exllama_cache_v_bits": 8,
-                        },
-                        {
-                            "label": "8/4",
-                            "exllama_cache_k_bits": 8,
-                            "exllama_cache_v_bits": 4,
-                        },
-                    ],
-                    "notes": [
-                        "Service-curated presets for ExLlamaV3 cache bits.",
-                        "These presets are not an exhaustive list of valid ExLlamaV3 K/V bit pairs.",
-                    ],
-                }
-            },
-        )
-        self.assertNotIn("gguf_n_ctx", payload["models"][0]["definition"])
-
     def test_tracks_inflight_requests_around_complete(self) -> None:
         settings = AppSettings(
             service=ServiceSettings(),
@@ -1600,69 +1506,6 @@ class ModelRouterEngineTests(unittest.TestCase):
             {"gguf_n_ctx": 32768, "gguf_flash_attn": "auto", "gguf_type_k": "Q8_0", "gguf_type_v": "q4_0"},
         )
 
-    def test_load_model_applies_exllama_cache_overrides(self) -> None:
-        settings = AppSettings(
-            service=ServiceSettings(),
-            engine=EngineSettings(
-                backend="exllamav3",
-                models={
-                    "exl-model": ModelSettings(
-                        model_path="/models/exl3",
-                        backend="exllamav3",
-                        enabled=False,
-                        exllama_cache_size=8192,
-                        exllama_cache_quant="8,8",
-                        exllama_max_rq_tokens=2048,
-                    ),
-                },
-            ),
-        )
-
-        captured: dict[str, object] = {}
-
-        class FakeBackend:
-            def __init__(self):
-                self._models = {}
-                self._load_errors = {}
-
-        engine = ModelRouterEngine(settings)
-
-        def fake_build_backend(backend: str, scoped_settings: AppSettings):
-            model_settings = next(iter(scoped_settings.engine.models.values()))
-            captured["backend"] = backend
-            captured["replica_ids"] = sorted(scoped_settings.engine.models.keys())
-            captured["exllama_cache_size"] = model_settings.exllama_cache_size
-            captured["exllama_cache_quant"] = model_settings.exllama_cache_quant
-            captured["exllama_max_rq_tokens"] = model_settings.exllama_max_rq_tokens
-            backend_instance = FakeBackend()
-            backend_instance._models = {name: object() for name in scoped_settings.engine.models}
-            return backend_instance
-
-        with mock.patch.object(engine, "_build_backend_engine", side_effect=fake_build_backend):
-            entry = engine.load_model(
-                "exl-model",
-                AdminLoadRequest(
-                    exllama_cache_size=16384,
-                    exllama_cache_k_bits=8,
-                    exllama_cache_v_bits=4,
-                    exllama_max_rq_tokens=8192,
-                ),
-            )
-
-        self.assertEqual(captured["backend"], "exllamav3")
-        self.assertEqual(captured["replica_ids"], ["exl-model#1"])
-        self.assertEqual(captured["exllama_cache_size"], 16384)
-        self.assertEqual(captured["exllama_cache_quant"], "8,4")
-        self.assertEqual(captured["exllama_max_rq_tokens"], 8192)
-        self.assertEqual(
-            entry["load_override"],
-            {
-                "exllama_cache_size": 16384,
-                "exllama_cache_quant": "8,4",
-                "exllama_max_rq_tokens": 8192,
-            },
-        )
-
     def test_load_model_applies_llama_server_load_overrides(self) -> None:
         settings = AppSettings(
             service=ServiceSettings(),
@@ -1929,11 +1772,11 @@ class ModelRouterEngineTests(unittest.TestCase):
         engine = ModelRouterEngine(settings)
 
         with self.assertRaises(ValueError) as exc_info:
-            engine.load_model("gguf-model", AdminLoadRequest(exllama_cache_size=16384))
+            engine.load_model("gguf-model", AdminLoadRequest(vllm_max_model_len=16384))
 
         self.assertEqual(
             str(exc_info.exception),
-            "unsupported load override for llama_cpp backend: exllama_cache_size",
+            "unsupported load override for llama_cpp backend: vllm_max_model_len",
         )
 
     def test_load_model_rejects_invalid_gguf_cache_type_override(self) -> None:
@@ -2001,51 +1844,6 @@ class ModelRouterEngineTests(unittest.TestCase):
 
         self.assertEqual(str(exc_info.exception), "unsupported GGUF cache type: 'foo'")
 
-    def test_load_model_rejects_partial_exllama_cache_bits_override(self) -> None:
-        settings = AppSettings(
-            service=ServiceSettings(),
-            engine=EngineSettings(
-                backend="exllamav3",
-                models={
-                    "exl-model": ModelSettings(model_path="/models/exl3", backend="exllamav3", enabled=False),
-                },
-            ),
-        )
-
-        engine = ModelRouterEngine(settings)
-
-        with self.assertRaises(ValueError) as exc_info:
-            engine.load_model("exl-model", AdminLoadRequest(exllama_cache_k_bits=8))
-
-        self.assertEqual(
-            str(exc_info.exception),
-            "exllama_cache_k_bits and exllama_cache_v_bits must be provided together",
-        )
-
-    def test_load_model_rejects_mixed_exllama_quant_and_cache_bits_override(self) -> None:
-        settings = AppSettings(
-            service=ServiceSettings(),
-            engine=EngineSettings(
-                backend="exllamav3",
-                models={
-                    "exl-model": ModelSettings(model_path="/models/exl3", backend="exllamav3", enabled=False),
-                },
-            ),
-        )
-
-        engine = ModelRouterEngine(settings)
-
-        with self.assertRaises(ValueError) as exc_info:
-            engine.load_model(
-                "exl-model",
-                AdminLoadRequest(exllama_cache_quant="8,8", exllama_cache_k_bits=8, exllama_cache_v_bits=4),
-            )
-
-        self.assertEqual(
-            str(exc_info.exception),
-            "exllama_cache_quant cannot be combined with exllama_cache_k_bits/exllama_cache_v_bits",
-        )
-
     def test_load_model_rejects_model_that_is_unloading(self) -> None:
         settings = AppSettings(
             service=ServiceSettings(),
@@ -2097,11 +1895,14 @@ class ModelRouterEngineTests(unittest.TestCase):
                 engine.load_model("broken-model")
 
         self.assertEqual(str(exc_info.exception), "broken-model#1: boom")
+        with self.assertRaisesRegex(ValueError, "load overrides are not supported"):
+            engine.load_model("broken-model", AdminLoadRequest(llama_server_n_ctx=4096))
         payload = engine.admin_models_payload()
         broken_model = payload["models"][1]
         self.assertEqual(broken_model["name"], "broken-model")
         self.assertEqual(broken_model["runtime_state"], "failed")
         self.assertEqual(broken_model["last_error"], "broken-model#1: boom")
+        self.assertEqual(broken_model["load_override"], {})
 
     def test_unload_model_removes_loaded_model_and_cleans_up(self) -> None:
         settings = AppSettings(
@@ -2125,7 +1926,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         self.assertNotIn("other-model#1", engine._models)
         cleanup_runtime.assert_called_once()
 
-    def test_cleanup_gguf_runtime_does_not_import_exllamav3(self) -> None:
+    def test_cleanup_gguf_runtime_closes_and_releases_llm(self) -> None:
         class FakeLlama:
             def __init__(self) -> None:
                 self.closed = False
@@ -2140,17 +1941,8 @@ class ModelRouterEngineTests(unittest.TestCase):
         fake_llm = FakeLlama()
         runtime = FakeGgufRuntime(fake_llm)
         engine = ModelRouterEngine.__new__(ModelRouterEngine)
-        original_import = builtins.__import__
-
-        def guarded_import(name, *args, **kwargs):
-            if name.startswith("exllamav3"):
-                raise AssertionError(
-                    f"unexpected ExLlamaV3 import during GGUF cleanup: {name}"
-                )
-            return original_import(name, *args, **kwargs)
 
         with (
-            mock.patch("builtins.__import__", side_effect=guarded_import),
             mock.patch.object(router_module, "_empty_cuda_allocator_cache"),
             mock.patch.object(router_module.gc, "collect"),
         ):

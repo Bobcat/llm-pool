@@ -51,7 +51,6 @@ class SamplingParams(BaseModel):
 class ModelSettings:
     model_path: str | None
     backend: str | None = None
-    device: str = "cuda"
     prompt_format: str = "generic"
     enable_thinking: bool | None = None
     enabled: bool = True
@@ -61,15 +60,6 @@ class ModelSettings:
     modalities: tuple[str, ...] = ("text",)
     display: ModelDisplay | None = None
     ordered_system_messages: bool | None = None
-    exllama_cache_size: int = 8192
-    exllama_cache_quant: str | None = None
-    exllama_gpu_split: str | None = None
-    exllama_tensor_parallel: bool = False
-    exllama_tp_backend: str = "native"
-    exllama_max_batch_size: int = 64
-    exllama_max_chunk_size: int = 2048
-    exllama_max_q_size: int = 8
-    exllama_max_rq_tokens: int | None = None
     gguf_n_gpu_layers: int = -1
     gguf_n_ctx: int = 4096
     gguf_flash_attn: str = "auto"
@@ -281,22 +271,6 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             "vllm_serve",
         }:
             continue
-        cache_quant_value = model_payload.get("exllama_cache_quant")
-        cache_quant = None
-        if cache_quant_value is not None:
-            parsed_cache_quant = str(cache_quant_value).strip()
-            if parsed_cache_quant:
-                cache_quant = parsed_cache_quant
-        gpu_split_value = model_payload.get("exllama_gpu_split")
-        gpu_split = None
-        if gpu_split_value is not None:
-            parsed_gpu_split = str(gpu_split_value).strip()
-            if parsed_gpu_split:
-                gpu_split = parsed_gpu_split
-        max_rq_tokens_value = model_payload.get("exllama_max_rq_tokens")
-        max_rq_tokens = None
-        if max_rq_tokens_value not in (None, ""):
-            max_rq_tokens = int(max_rq_tokens_value)
         gguf_type_k_value = model_payload.get("gguf_type_k")
         gguf_type_k = None
         if gguf_type_k_value is not None:
@@ -405,7 +379,6 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             model_path=model_path,
             backend=backend,
             display=display,
-            device=str(model_payload.get("device", "cuda")),
             prompt_format=str(model_payload.get("prompt_format", "generic")),
             enable_thinking=(
                 bool(model_payload["enable_thinking"])
@@ -420,15 +393,6 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             replica_max=max(1, int(model_payload.get("replica_max", 1))),
             target_inflight=max(1, int(model_payload.get("target_inflight", 1))),
             modalities=_coerce_modalities(model_payload.get("modalities")),
-            exllama_cache_size=int(model_payload.get("exllama_cache_size", 8192)),
-            exllama_cache_quant=cache_quant,
-            exllama_gpu_split=gpu_split,
-            exllama_tensor_parallel=bool(model_payload.get("exllama_tensor_parallel", False)),
-            exllama_tp_backend=str(model_payload.get("exllama_tp_backend", "native")),
-            exllama_max_batch_size=int(model_payload.get("exllama_max_batch_size", 64)),
-            exllama_max_chunk_size=int(model_payload.get("exllama_max_chunk_size", 2048)),
-            exllama_max_q_size=int(model_payload.get("exllama_max_q_size", 8)),
-            exllama_max_rq_tokens=max_rq_tokens,
             gguf_n_gpu_layers=int(model_payload.get("gguf_n_gpu_layers", -1)),
             gguf_n_ctx=int(model_payload.get("gguf_n_ctx", 4096)),
             gguf_flash_attn=_coerce_gguf_flash_attn_mode(model_payload.get("gguf_flash_attn", "auto")),

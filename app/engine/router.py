@@ -457,14 +457,14 @@ class ModelRouterEngine:
                     )
                 return self._admin_model_entry_locked(model_name, model_settings)
             replica_count = self._resolve_replica_count(model_name, model_settings, requested_replica_count)
-            state.lifecycle = "loading"
-            state.last_error = None
             resolved_backend = state.resolved_backend
             scoped_model_settings = self._apply_load_override(
                 model_settings,
                 resolved_backend=resolved_backend,
                 load_override=load_override,
             )
+            state.lifecycle = "loading"
+            state.last_error = None
             state.load_override = dict(load_override)
         gpu_used_before_mib = _query_primary_gpu_used_mib()
         replica_ids = self._replica_ids_for_model(model_name, replica_count)
@@ -948,14 +948,6 @@ class ModelRouterEngine:
             except Exception:
                 LOGGER.warning("Failed to close runtime during cleanup.", exc_info=True)
 
-        generator = getattr(runtime, "generator", None)
-        clear_queue = getattr(generator, "clear_queue", None)
-        if callable(clear_queue):
-            try:
-                clear_queue()
-            except Exception:
-                LOGGER.warning("Failed to clear backend queue during runtime cleanup.", exc_info=True)
-
         llm = getattr(runtime, "llm", None)
         close = getattr(llm, "close", None)
         if callable(close):
@@ -964,49 +956,7 @@ class ModelRouterEngine:
             except Exception:
                 LOGGER.warning("Failed to close llama_cpp runtime during cleanup.", exc_info=True)
 
-        model = getattr(runtime, "model", None)
-        cache = getattr(runtime, "cache", None)
-
-        unload_model = getattr(model, "unload", None)
-        if callable(unload_model):
-            try:
-                unload_model()
-            except Exception:
-                LOGGER.warning("Failed to unload ExLlamaV3 model during cleanup.", exc_info=True)
-
-        detach_cache = getattr(cache, "detach_from_model", None)
-        if callable(detach_cache):
-            try:
-                if model is not None:
-                    detach_cache(model)
-                else:
-                    detach_cache()
-            except Exception:
-                LOGGER.warning("Failed to detach ExLlamaV3 cache during cleanup.", exc_info=True)
-
-        if model is not None or cache is not None or generator is not None:
-            try:
-                from exllamav3.util.tensor import g_tensor_cache  # type: ignore
-
-                g_tensor_cache.drop_all()
-            except Exception:
-                pass
-            try:
-                from exllamav3.util.memory import free_mem as exllama_free_mem  # type: ignore
-
-                exllama_free_mem()
-            except Exception:
-                pass
-
-        for attr_name in (
-            "generator",
-            "llm",
-            "cache",
-            "model",
-            "tokenizer",
-            "job_class",
-            "sampler_class",
-        ):
+        for attr_name in ("llm", "tokenizer"):
             if hasattr(runtime, attr_name):
                 try:
                     setattr(runtime, attr_name, None)
@@ -1101,23 +1051,6 @@ class ModelRouterEngine:
             if field_name == "replicas":
                 continue
             payload[field_name] = getattr(load_request, field_name)
-        has_exllama_k_bits = "exllama_cache_k_bits" in payload
-        has_exllama_v_bits = "exllama_cache_v_bits" in payload
-        if has_exllama_k_bits or has_exllama_v_bits:
-            if "exllama_cache_quant" in payload:
-                raise ValueError(
-                    "exllama_cache_quant cannot be combined with exllama_cache_k_bits/exllama_cache_v_bits"
-                )
-            if not (has_exllama_k_bits and has_exllama_v_bits):
-                raise ValueError("exllama_cache_k_bits and exllama_cache_v_bits must be provided together")
-            k_bits = payload.pop("exllama_cache_k_bits")
-            v_bits = payload.pop("exllama_cache_v_bits")
-            if k_bits is None and v_bits is None:
-                payload["exllama_cache_quant"] = None
-            elif isinstance(k_bits, int) and isinstance(v_bits, int):
-                payload["exllama_cache_quant"] = f"{k_bits},{v_bits}"
-            else:
-                raise ValueError("exllama_cache_k_bits and exllama_cache_v_bits must both be integers or both be null")
         if "gguf_flash_attn" in payload:
             gguf_flash_attn = payload["gguf_flash_attn"]
             if gguf_flash_attn is None or not isinstance(gguf_flash_attn, str):
@@ -1204,42 +1137,6 @@ class ModelRouterEngine:
                     replacement_kwargs["gguf_type_v"] = normalized_gguf_type_v
                 else:
                     replacement_kwargs["gguf_type_v"] = None
-
-            return replace(model_settings, **replacement_kwargs)
-
-        if resolved_backend == "exllamav3":
-            unsupported = sorted(
-                field_name
-                for field_name in load_override
-                if field_name not in {"exllama_cache_size", "exllama_cache_quant", "exllama_max_rq_tokens"}
-            )
-            if unsupported:
-                names = ", ".join(unsupported)
-                raise ValueError(f"unsupported load override for exllamav3 backend: {names}")
-
-            replacement_kwargs: dict[str, object | None] = {"enabled": True}
-
-            if "exllama_cache_size" in load_override:
-                cache_size = load_override["exllama_cache_size"]
-                if not isinstance(cache_size, int):
-                    raise ValueError("exllama_cache_size load override must be a positive integer")
-                if cache_size <= 0 or cache_size % 256 != 0:
-                    raise ValueError("exllama_cache_size load override must be a positive multiple of 256")
-                replacement_kwargs["exllama_cache_size"] = cache_size
-
-            if "exllama_cache_quant" in load_override:
-                cache_quant = load_override["exllama_cache_quant"]
-                if cache_quant is not None and not isinstance(cache_quant, str):
-                    raise ValueError("exllama_cache_quant load override must be a string or null")
-                if isinstance(cache_quant, str):
-                    self._parse_exllama_cache_quant(cache_quant)
-                replacement_kwargs["exllama_cache_quant"] = cache_quant
-
-            if "exllama_max_rq_tokens" in load_override:
-                max_rq_tokens = load_override["exllama_max_rq_tokens"]
-                if max_rq_tokens is not None and not isinstance(max_rq_tokens, int):
-                    raise ValueError("exllama_max_rq_tokens load override must be a positive integer or null")
-                replacement_kwargs["exllama_max_rq_tokens"] = max_rq_tokens
 
             return replace(model_settings, **replacement_kwargs)
 
@@ -1564,8 +1461,6 @@ class ModelRouterEngine:
         engine_module = import_module("app.engine")
         if backend == "anthropic_remote":
             return engine_module.AnthropicRemoteEngine(settings)
-        if backend == "exllamav3":
-            return engine_module.ExLlamaV3Engine(settings)
         if backend == "llama_cpp":
             return engine_module.LlamaCppEngine(settings)
         if backend == "llama_server":
@@ -1583,15 +1478,6 @@ class ModelRouterEngine:
         if backend == "stub":
             return engine_module.StubEngine(settings)
         raise ValueError(f"unsupported engine backend: {backend!r}")
-
-    def _parse_exllama_cache_quant(self, cache_quant: str) -> tuple[int, int]:
-        split = [part.strip() for part in cache_quant.split(",") if part.strip() != ""]
-        if len(split) == 1:
-            bits = int(split[0])
-            return bits, bits
-        if len(split) == 2:
-            return int(split[0]), int(split[1])
-        raise ValueError("exllama_cache_quant load override must be '<bits>' or '<k_bits>,<v_bits>'")
 
     def _validate_gguf_cache_type_name(self, cache_type_name: str) -> None:
         try:

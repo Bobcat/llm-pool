@@ -18,8 +18,6 @@ from .common import ResolvedDecoding
 from .common import UnknownModelError
 from .anthropic_remote import AnthropicRemoteEngine
 from .anthropic_remote import AnthropicRemoteModelRuntime
-from .exllamav3 import ExLlamaV3Engine
-from .exllamav3 import ExLlamaV3ModelRuntime
 from .llama_cpp import LlamaCppEngine
 from .llama_cpp import LlamaCppModelRuntime
 from .llama_server import LlamaServerEngine

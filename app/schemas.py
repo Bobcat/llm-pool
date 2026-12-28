@@ -361,17 +361,14 @@ class ResponseEnvelope(BaseModel):
 
 
 class AdminLoadRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     replicas: int | None = Field(default=None, ge=1)
     target_inflight: int | None = Field(default=None, ge=1)
     gguf_n_ctx: int | None = Field(default=None, ge=1)
     gguf_flash_attn: str | None = None
     gguf_type_k: str | None = None
     gguf_type_v: str | None = None
-    exllama_cache_size: int | None = Field(default=None, ge=256)
-    exllama_cache_k_bits: int | None = Field(default=None, ge=2, le=8)
-    exllama_cache_v_bits: int | None = Field(default=None, ge=2, le=8)
-    exllama_cache_quant: str | None = None
-    exllama_max_rq_tokens: int | None = Field(default=None, ge=1)
     vllm_max_model_len: int | None = Field(default=None, ge=256)
     vllm_kv_cache_dtype: str | None = None
     vllm_kv_cache_memory_bytes: int | None = Field(default=None, ge=1)
