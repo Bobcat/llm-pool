@@ -24,7 +24,9 @@ The service already has:
 - multiple backend-specific runtime implementations
 - a first scheduler layer described in `runtime-scheduler-notes.md`
 
-Today all loaded runtimes live in the same Python process as the API and router.
+When this design was written, all loaded runtimes shared the API process.
+Local models now run in managed servers. The proposed common transport below
+remains a design option.
 
 The goal of this note is to define when and why we may want to move loaded model runtimes into child processes, while keeping:
 

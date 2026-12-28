@@ -530,13 +530,14 @@ class AdminCapabilitiesExposureTests(unittest.TestCase):
             },
         )
 
-    def test_stub_admin_payload_reports_vllm_thinking_modes_for_gemma4(self) -> None:
+    def test_stub_admin_payload_reports_vllm_serve_thinking_modes_for_gemma4(self) -> None:
         settings = AppSettings(
             engine=EngineSettings(
-                backend="vllm",
+                backend="vllm_serve",
                 models={
                     "m": ModelSettings(
-                        model_path="/tmp/m",
+                        model_path=None,
+                        vllm_model="/tmp/m",
                         enabled=True,
                         prompt_format="gemma4_template",
                     ),
@@ -553,7 +554,7 @@ class AdminCapabilitiesExposureTests(unittest.TestCase):
                 "file_inputs": False,
                 "multi_turn": True,
                 "thinking_modes": ["default", "enabled", "disabled"],
-                "response_formats": ["text"],
+                "response_formats": ["text", "json_schema"],
             },
         )
 

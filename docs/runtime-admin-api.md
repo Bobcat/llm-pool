@@ -16,7 +16,7 @@ It controls live runtime state only:
 Managed backend behavior:
 
 - this admin API is implemented and is the live control plane used by the workbench
-- `replicas` is a common runtime-only load override; `target_inflight` is available for `llama_server`, `openai_remote`, `vllm_serve`, `trtllm_serve`, and `sglang_serve`; backend-specific overrides are implemented for `vllm`, `vllm_serve`, `trtllm_serve`, `sglang_serve`, and `llama_server`
+- `replicas` is a common runtime-only load override; `target_inflight` is available for `llama_server`, `openai_remote`, `vllm_serve`, `trtllm_serve`, and `sglang_serve`; backend-specific overrides are implemented for `vllm_serve`, `trtllm_serve`, `sglang_serve`, and `llama_server`
 - `llama_server` load/unload starts and stops a managed native `llama-server` subprocess; binary path, model path, library path, `mmproj`, draft model path, host, port, and extra native args stay in model config
 - `vllm_serve` load/unload starts and stops a managed local `vllm serve` subprocess; binary path, target model id/path, library path, environment, host, port, API key, and extra CLI args stay in model config
 - `trtllm_serve` load/unload starts and stops a managed local `trtllm-serve` process group; binary path, target model id/path, library path, environment, host, port, TensorRT-LLM config, parser names, and extra CLI args stay in model config
@@ -382,7 +382,7 @@ Notes:
 - `capabilities.ordered_system_messages` indicates whether the model accepts system messages in their original positions in `messages`.
 - `capabilities.tool_calling` is true for `vllm_serve` with automatic tool choice and a tool parser, or for `openai_remote` with `remote_tool_calling` enabled.
 - `capabilities.tool_loop_reasoning` tells the client when to include [reasoning from earlier tool calls](#tool-calls-and-reasoning) in the same user turn.
-- `capabilities.thinking_modes` lists accepted values for request-level `thinking`; models without a safe per-request control report only `["default"]`, while supported vLLM Gemma4/Qwen3, `vllm_serve` Gemma4 and Nemotron 3.5 Lightning, TensorRT-LLM Gemma4, SGLang Gemma4, and configured remote models report `["default", "enabled", "disabled"]`
+- `capabilities.thinking_modes` lists accepted values for request-level `thinking`; models without a safe per-request control report only `["default"]`, while supported `vllm_serve` Gemma4 and Nemotron 3.5 Lightning, TensorRT-LLM Gemma4, SGLang Gemma4, and configured remote models report `["default", "enabled", "disabled"]`
 - `capabilities.reasoning_efforts` lists provider-defined values accepted by `reasoning_effort`; an empty list means the model has no such control
 - `capabilities.reasoning_default` gives the suggested initial selection. Configure `reasoning_default` with a value from `reasoning_efforts`. For an on/off control the pool derives the selection from the configured thinking switch. The value is `null` when no default is available. Clients send the selected value explicitly.
 - `capabilities.max_output_tokens` is the ceiling for `decoding.max_tokens`, including reasoning. It defaults to 4,096. Only `vllm_serve` accepts `engine.models.<name>.max_output_tokens` from 1 to 8,192. The pool checks the requested value or the shared decoding default before queueing. Values above the model ceiling return `400 max_tokens_out_of_range`. Values outside 1–8,192 fail request validation with HTTP 422. The model's context window can limit output further.
@@ -458,7 +458,7 @@ Backends that support a load-time inflight target include this constraint:
 
 The examples below show the additional backend-specific constraints.
 
-vLLM and vLLM Serve:
+vLLM Serve:
 
 ```json
 {
@@ -717,7 +717,7 @@ Notes:
 
 Rereads the configured `settings.json` and its matching `local.json`. The merge rules are the same as at startup.
 
-The operation updates the in-process model catalog. It does not load or unload a model. A newly added model therefore starts in `unloaded`, even when its file definition has `enabled: true`.
+The operation updates the model catalog in memory. It does not load or unload a model. A newly added model therefore starts in `unloaded`, even when its file definition has `enabled: true`.
 
 The reload is rejected with `409 settings_reload_conflict` when it would invalidate an active runtime. Conflicts include:
 
@@ -761,7 +761,7 @@ Supported load override fields:
 
 - public model: `replicas`
 - supported concurrent server backends: `target_inflight`
-- vLLM and vLLM Serve: `vllm_max_model_len`, `vllm_kv_cache_dtype`, `vllm_kv_cache_memory_bytes`, `vllm_max_pixels`, `vllm_speculative_method`, `vllm_speculative_model`, `vllm_speculative_moe_backend`, `vllm_speculative_attention_backend`, `vllm_num_speculative_tokens`
+- vLLM Serve: `vllm_max_model_len`, `vllm_kv_cache_dtype`, `vllm_kv_cache_memory_bytes`, `vllm_max_pixels`, `vllm_speculative_method`, `vllm_speculative_model`, `vllm_speculative_moe_backend`, `vllm_speculative_attention_backend`, `vllm_num_speculative_tokens`
 - TensorRT-LLM Serve: `trtllm_max_seq_len`, `trtllm_kv_cache_memory_bytes`, `trtllm_max_num_tokens`, `trtllm_enable_chunked_prefill`, `trtllm_kv_cache_dtype`
 - SGLang Serve: `sglang_context_length`, `sglang_mem_fraction_static`, `sglang_max_total_tokens`, `sglang_chunked_prefill_size`, `sglang_kv_cache_dtype`, `sglang_speculative_algorithm`, `sglang_speculative_draft_model`, `sglang_speculative_num_steps`, `sglang_speculative_num_draft_tokens`, `sglang_speculative_eagle_topk`
 - llama-server: `llama_server_n_ctx`, `llama_server_image_max_tokens`, `llama_server_spec_type`, `llama_server_spec_draft_n_max`, `llama_server_spec_draft_p_min`
@@ -828,7 +828,7 @@ Example load bodies:
 
 #### Backend-Specific Load Override Notes
 
-vLLM and vLLM Serve load override notes:
+vLLM Serve load override notes:
 
 - For `vllm_serve`, `target_inflight` maps to `--max-num-seqs` and also controls llm-pool admission.
 - `vllm_max_model_len` is the per-load context length.

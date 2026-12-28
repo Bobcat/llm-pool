@@ -239,10 +239,7 @@ def create_app(settings_path: str | Path | None = None) -> FastAPI:
         response_model=AdminModelsEnvelope,
         tags=["admin"],
         summary="List configured models and runtime state",
-        description=(
-            "Returns all models from the merged settings plus their current in-process "
-            "runtime state. This is the primary read-only admin endpoint for a future UI."
-        ),
+        description="Returns all models from the merged settings and their current runtime state.",
     )
     def list_admin_models() -> dict[str, object]:
         return engine.admin_models_payload()

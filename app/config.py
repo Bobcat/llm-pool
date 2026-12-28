@@ -262,7 +262,6 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             "openai_remote",
             "sglang_serve",
             "trtllm_serve",
-            "vllm",
             "vllm_serve",
         }:
             continue

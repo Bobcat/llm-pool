@@ -601,7 +601,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         for values, backend, code in (
             ({"max_soft_tokens": 1121}, "vllm_serve", "mm_processor_kwargs_out_of_range"),
             ({"max_pixels": 1000}, "vllm_serve", "mm_processor_kwargs_unsupported"),
-            ({"max_soft_tokens": 560}, "vllm", "mm_processor_kwargs_unsupported"),
+            ({"max_soft_tokens": 560}, "llama_server", "mm_processor_kwargs_unsupported"),
         ):
             with self.assertRaises(engine_module.RequestAdmissionError) as exc_info:
                 ModelRouterEngine._validate_mm_processor_kwargs(
