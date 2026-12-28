@@ -1,6 +1,6 @@
 # Client Fairness Notes
 
-Companion to [runtime-scheduler-notes.md](runtime-scheduler-notes.md). That note
+Companion to [runtime-scheduler-notes.md](archive/runtime-scheduler-notes.md). That note
 assigns fairness and priority to the scheduler but defers the policy. This note
 defines the first per-client policy.
 

@@ -914,8 +914,6 @@ Notes:
 
 The checked-in Gemma 4 NVFP4 definition is disabled by default.
 
-See [TensorRT-LLM Serve Backend Notes](docs/trtllm-serve-backend.md) for the complete setting map, validated runtime, MTP status, and operational limits.
-
 ### sglang_serve
 
 The `sglang_serve` backend starts a local `sglang serve` subprocess and forwards

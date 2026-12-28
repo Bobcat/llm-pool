@@ -295,7 +295,7 @@ If provider-specific options are needed later, they should be introduced as expl
 ## Streaming
 
 `openai_remote` now streams Chat Completions through the scheduler.
-See [OpenAI-compatible streaming](../README.md#openai-compatible-streaming)
+See [OpenAI-compatible streaming](../../README.md#openai-compatible-streaming)
 for the wire format and cancellation behavior. A disconnected stream can
 leave the pool without final token counts. Cost settlement must account
 for requests that reached the provider even when usage is missing.

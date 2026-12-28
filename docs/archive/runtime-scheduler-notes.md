@@ -11,7 +11,7 @@ Current reality note:
 - `llm-pool` already has a first in-process scheduler/executor layer
 - requests are queue-backed per public model
 - each executor uses per-key FIFO buckets and weighted least-served slot-time;
-  see [client-fairness-notes.md](client-fairness-notes.md)
+  see [client-fairness-notes.md](../client-fairness-notes.md)
 - bounded per-key and per-executor pending limits return distinct HTTP `429`
   errors before enqueue
 - the runtime admin API already uses the scheduler boundary for load/unload semantics

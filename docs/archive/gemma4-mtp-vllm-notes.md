@@ -1,6 +1,6 @@
 # Gemma 4 MTP vLLM Backend Notes
 
-The managed [`vllm_serve` backend](../README.md#vllm_serve) runs Gemma 4 MTP.
+The managed [`vllm_serve` backend](../../README.md#vllm_serve) runs Gemma 4 MTP.
 The original design below describes the retired in-process `vllm` adapter.
 Use the README for current configuration examples.
 
@@ -99,7 +99,7 @@ See `runtime-subprocess-notes.md`.
 ## Config Shape
 
 This example used the retired adapter. For a working configuration, see
-[the managed vLLM example](../README.md#vllm_serve).
+[the managed vLLM example](../../README.md#vllm_serve).
 
 ```json
 {

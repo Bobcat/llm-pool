@@ -9,4 +9,5 @@ llm-pool.code-workspace
 config/local.json
 *.egg-info/
 logs/
-docs/image-pool-remote-provider-bridge-notes.md
+docs/archive/image-pool-remote-provider-bridge-notes.md
+/docs/reviews/
