@@ -18,7 +18,6 @@ from .common import _empty_cuda_allocator_cache
 from .common import _estimate_model_artifact_size_mib
 from .common import _exception_message
 from .common import _load_constraints_for_backend
-from .common import _load_recommendations_for_backend
 from .common import _model_definition_payload
 from .common import _model_response_formats
 from .common import _model_supports_file_inputs
@@ -26,11 +25,8 @@ from .common import _model_supports_multi_turn
 from .common import _model_supports_ordered_system_messages
 from .common import _model_supports_tool_calling
 from .common import _model_thinking_modes
-from .common import _normalize_gguf_cache_type_name
-from .common import _normalize_gguf_flash_attn_mode
 from .common import _query_gpu_memory
 from .common import _query_primary_gpu_used_mib
-from .common import _resolve_gguf_cache_type_constant
 from .common import _request_explicitly_enables_thinking
 from .common import ModelRuntimeState
 from .common import ModelStateError
@@ -774,7 +770,7 @@ class ModelRouterEngine:
             "vram_estimate_replica_count": vram_estimate_replica_count,
             "vram_estimate_source": vram_estimate_source,
             "load_constraints": _load_constraints_for_backend(state.resolved_backend),
-            "load_recommendations": _load_recommendations_for_backend(state.resolved_backend),
+            "load_recommendations": {},
             "load_override": dict(state.load_override),
             "capabilities": {
                 "modalities": list(model_settings.modalities),
@@ -782,10 +778,7 @@ class ModelRouterEngine:
                     state.resolved_backend,
                     model_settings.remote_file_mode,
                 ),
-                "multi_turn": _model_supports_multi_turn(
-                    state.resolved_backend,
-                    model_settings.prompt_format,
-                ),
+                "multi_turn": _model_supports_multi_turn(state.resolved_backend),
                 "thinking_modes": thinking_modes,
                 "reasoning_efforts": list(model_settings.reasoning_efforts),
                 "reasoning_default": reasoning_default,
@@ -948,20 +941,11 @@ class ModelRouterEngine:
             except Exception:
                 LOGGER.warning("Failed to close runtime during cleanup.", exc_info=True)
 
-        llm = getattr(runtime, "llm", None)
-        close = getattr(llm, "close", None)
-        if callable(close):
+        if hasattr(runtime, "tokenizer"):
             try:
-                close()
+                runtime.tokenizer = None
             except Exception:
-                LOGGER.warning("Failed to close llama_cpp runtime during cleanup.", exc_info=True)
-
-        for attr_name in ("llm", "tokenizer"):
-            if hasattr(runtime, attr_name):
-                try:
-                    setattr(runtime, attr_name, None)
-                except Exception:
-                    pass
+                pass
 
         _empty_cuda_allocator_cache()
         gc.collect()
@@ -1051,11 +1035,6 @@ class ModelRouterEngine:
             if field_name == "replicas":
                 continue
             payload[field_name] = getattr(load_request, field_name)
-        if "gguf_flash_attn" in payload:
-            gguf_flash_attn = payload["gguf_flash_attn"]
-            if gguf_flash_attn is None or not isinstance(gguf_flash_attn, str):
-                raise ValueError("gguf_flash_attn load override must be one of: on, off, auto")
-            payload["gguf_flash_attn"] = _normalize_gguf_flash_attn_mode(gguf_flash_attn)
         return payload
 
     def _apply_load_override(
@@ -1091,54 +1070,6 @@ class ModelRouterEngine:
             )
             if not load_override:
                 return model_settings
-
-        if resolved_backend == "llama_cpp":
-            unsupported = sorted(
-                field_name
-                for field_name in load_override
-                if field_name not in {"gguf_n_ctx", "gguf_flash_attn", "gguf_type_k", "gguf_type_v"}
-            )
-            if unsupported:
-                names = ", ".join(unsupported)
-                raise ValueError(f"unsupported load override for llama_cpp backend: {names}")
-
-            replacement_kwargs: dict[str, object | None] = {"enabled": True}
-
-            if "gguf_n_ctx" in load_override:
-                gguf_n_ctx = load_override["gguf_n_ctx"]
-                if not isinstance(gguf_n_ctx, int):
-                    raise ValueError("gguf_n_ctx load override must be a positive integer")
-                replacement_kwargs["gguf_n_ctx"] = gguf_n_ctx
-
-            if "gguf_flash_attn" in load_override:
-                gguf_flash_attn = load_override["gguf_flash_attn"]
-                if not isinstance(gguf_flash_attn, str):
-                    raise ValueError("gguf_flash_attn load override must be one of: on, off, auto")
-                replacement_kwargs["gguf_flash_attn"] = _normalize_gguf_flash_attn_mode(gguf_flash_attn)
-
-            if "gguf_type_k" in load_override:
-                gguf_type_k = load_override["gguf_type_k"]
-                if gguf_type_k is not None and not isinstance(gguf_type_k, str):
-                    raise ValueError("gguf_type_k load override must be a string or null")
-                if isinstance(gguf_type_k, str):
-                    normalized_gguf_type_k = _normalize_gguf_cache_type_name(gguf_type_k)
-                    self._validate_gguf_cache_type_name(normalized_gguf_type_k)
-                    replacement_kwargs["gguf_type_k"] = normalized_gguf_type_k
-                else:
-                    replacement_kwargs["gguf_type_k"] = None
-
-            if "gguf_type_v" in load_override:
-                gguf_type_v = load_override["gguf_type_v"]
-                if gguf_type_v is not None and not isinstance(gguf_type_v, str):
-                    raise ValueError("gguf_type_v load override must be a string or null")
-                if isinstance(gguf_type_v, str):
-                    normalized_gguf_type_v = _normalize_gguf_cache_type_name(gguf_type_v)
-                    self._validate_gguf_cache_type_name(normalized_gguf_type_v)
-                    replacement_kwargs["gguf_type_v"] = normalized_gguf_type_v
-                else:
-                    replacement_kwargs["gguf_type_v"] = None
-
-            return replace(model_settings, **replacement_kwargs)
 
         if resolved_backend in {"vllm", "vllm_serve"}:
             unsupported = sorted(
@@ -1461,8 +1392,6 @@ class ModelRouterEngine:
         engine_module = import_module("app.engine")
         if backend == "anthropic_remote":
             return engine_module.AnthropicRemoteEngine(settings)
-        if backend == "llama_cpp":
-            return engine_module.LlamaCppEngine(settings)
         if backend == "llama_server":
             return engine_module.LlamaServerEngine(settings)
         if backend == "openai_remote":
@@ -1478,13 +1407,6 @@ class ModelRouterEngine:
         if backend == "stub":
             return engine_module.StubEngine(settings)
         raise ValueError(f"unsupported engine backend: {backend!r}")
-
-    def _validate_gguf_cache_type_name(self, cache_type_name: str) -> None:
-        try:
-            import llama_cpp as llama_cpp_module
-        except ImportError:
-            return
-        _resolve_gguf_cache_type_constant(cache_type_name, llama_cpp_module=llama_cpp_module)
 
     def close(self) -> None:
         self._scheduler.close()

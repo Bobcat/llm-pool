@@ -60,11 +60,6 @@ class ModelSettings:
     modalities: tuple[str, ...] = ("text",)
     display: ModelDisplay | None = None
     ordered_system_messages: bool | None = None
-    gguf_n_gpu_layers: int = -1
-    gguf_n_ctx: int = 4096
-    gguf_flash_attn: str = "auto"
-    gguf_type_k: str | None = None
-    gguf_type_v: str | None = None
     remote_api_kind: str | None = None
     remote_base_url: str | None = None
     remote_api_key_env: str | None = None
@@ -271,18 +266,6 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             "vllm_serve",
         }:
             continue
-        gguf_type_k_value = model_payload.get("gguf_type_k")
-        gguf_type_k = None
-        if gguf_type_k_value is not None:
-            parsed_gguf_type_k = str(gguf_type_k_value).strip()
-            if parsed_gguf_type_k:
-                gguf_type_k = parsed_gguf_type_k
-        gguf_type_v_value = model_payload.get("gguf_type_v")
-        gguf_type_v = None
-        if gguf_type_v_value is not None:
-            parsed_gguf_type_v = str(gguf_type_v_value).strip()
-            if parsed_gguf_type_v:
-                gguf_type_v = parsed_gguf_type_v
         remote_api_kind = _coerce_optional_str(model_payload.get("remote_api_kind"))
         if remote_api_kind is not None:
             remote_api_kind = remote_api_kind.lower()
@@ -393,11 +376,6 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             replica_max=max(1, int(model_payload.get("replica_max", 1))),
             target_inflight=max(1, int(model_payload.get("target_inflight", 1))),
             modalities=_coerce_modalities(model_payload.get("modalities")),
-            gguf_n_gpu_layers=int(model_payload.get("gguf_n_gpu_layers", -1)),
-            gguf_n_ctx=int(model_payload.get("gguf_n_ctx", 4096)),
-            gguf_flash_attn=_coerce_gguf_flash_attn_mode(model_payload.get("gguf_flash_attn", "auto")),
-            gguf_type_k=gguf_type_k,
-            gguf_type_v=gguf_type_v,
             remote_api_kind=remote_api_kind,
             remote_base_url=_coerce_optional_str(model_payload.get("remote_base_url")),
             remote_api_key_env=_coerce_optional_str(model_payload.get("remote_api_key_env")),
@@ -1009,5 +987,5 @@ def _coerce_gguf_flash_attn_mode(value: object, *, default: str = "auto") -> str
         return default
     if normalized not in _GGUF_FLASH_ATTN_ALLOWED_VALUES:
         allowed_values = ", ".join(_GGUF_FLASH_ATTN_ALLOWED_VALUES)
-        raise ValueError(f"gguf_flash_attn must be one of: {allowed_values}")
+        raise ValueError(f"llama_server_flash_attn must be one of: {allowed_values}")
     return normalized

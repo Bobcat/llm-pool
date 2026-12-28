@@ -1,5 +1,5 @@
 [Unit]
-Description=llm-pool (conda-free, llama_cpp + vllm)
+Description=llm-pool (local and remote model serving)
 After=network-online.target
 Wants=network-online.target
 

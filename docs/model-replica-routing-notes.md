@@ -105,15 +105,15 @@ Example:
     "models": {
       "gemma_translate": {
         "model_path": "/models/gemma-2b-q8.gguf",
-        "backend": "llama_cpp",
-        "gguf_n_ctx": 4096,
+        "backend": "llama_server",
+        "llama_server_n_ctx": 4096,
         "replicas": 3,
         "replica_max": 4
       },
       "gemma_topics_longctx": {
         "model_path": "/models/gemma-2b-q8.gguf",
-        "backend": "llama_cpp",
-        "gguf_n_ctx": 16384,
+        "backend": "llama_server",
+        "llama_server_n_ctx": 16384,
         "replicas": 1,
         "replica_max": 1
       }
@@ -280,9 +280,6 @@ Backend-native concurrency lets one weight copy serve many in-flight requests
 through continuous batching. The managed local server backends expose this
 path to the `llm-pool` scheduler through `target_inflight`. They also map that
 value to their requested native concurrency limit.
-llama.cpp can also work this way, but the `llama_cpp` backend does not expose
-it yet: it constructs the runtime with `n_ctx` only and serializes generation
-with a lock, so it is effectively single-sequence today.
 
 #### The two axes
 
@@ -306,19 +303,6 @@ n_ctx      = 5 * 32768 = 163840
 n_parallel = 5
 -> each slot gets 163840 / 5 = 32768 tokens
 ```
-
-#### Intended direction
-
-When llama_cpp concurrency is taken seriously, the backend should gain an
-`n_parallel` (slot count) knob, set `n_ctx = n_parallel * per_request_ctx`, and
-drop the per-runtime serialization lock so slots decode concurrently. That
-backend-native path is the proper replacement for the replica workaround for
-llama_cpp; replicas remain useful where a single weight copy cannot be shared (for
-example heterogeneous load profiles, or backends without batching support).
-
-This is a backend-internals concern and stays behind the same runtime adapter
-boundary; it does not change the public-model or replica contract described
-above.
 
 ### MVP boundary
 

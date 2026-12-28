@@ -503,10 +503,10 @@ class AdminCapabilitiesExposureTests(unittest.TestCase):
             },
         )
 
-    def test_stub_admin_payload_reports_gguf_chat_prompt_multi_turn_capability(self) -> None:
+    def test_stub_admin_payload_reports_llama_server_multi_turn_capability(self) -> None:
         settings = AppSettings(
             engine=EngineSettings(
-                backend="llama_cpp",
+                backend="llama_server",
                 models={
                     "m": ModelSettings(
                         model_path="/tmp/m.gguf",
@@ -553,60 +553,6 @@ class AdminCapabilitiesExposureTests(unittest.TestCase):
                 "file_inputs": False,
                 "multi_turn": True,
                 "thinking_modes": ["default", "enabled", "disabled"],
-                "response_formats": ["text"],
-            },
-        )
-
-    def test_stub_admin_payload_reports_gguf_thinking_modes_for_gemma4(self) -> None:
-        settings = AppSettings(
-            engine=EngineSettings(
-                backend="llama_cpp",
-                models={
-                    "m": ModelSettings(
-                        model_path="/tmp/m.gguf",
-                        enabled=True,
-                        prompt_format="gemma4_template",
-                    ),
-                },
-            ),
-        )
-        engine = StubEngine(settings)
-        payload = engine.admin_models_payload(settings)
-        entry = payload["models"][0]
-        self.assertEqual(
-            entry["capabilities"],
-            {
-                "modalities": ["text"],
-                "file_inputs": False,
-                "multi_turn": True,
-                "thinking_modes": ["default", "enabled", "disabled"],
-                "response_formats": ["text"],
-            },
-        )
-
-    def test_stub_admin_payload_keeps_translategemma_single_turn(self) -> None:
-        settings = AppSettings(
-            engine=EngineSettings(
-                backend="llama_cpp",
-                models={
-                    "m": ModelSettings(
-                        model_path="/tmp/m.gguf",
-                        enabled=True,
-                        prompt_format="translategemma_template",
-                    ),
-                },
-            ),
-        )
-        engine = StubEngine(settings)
-        payload = engine.admin_models_payload(settings)
-        entry = payload["models"][0]
-        self.assertEqual(
-            entry["capabilities"],
-            {
-                "modalities": ["text"],
-                "file_inputs": False,
-                "multi_turn": False,
-                "thinking_modes": ["default"],
                 "response_formats": ["text"],
             },
         )

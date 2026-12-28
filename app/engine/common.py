@@ -75,19 +75,6 @@ def _chat_completion_finish_reason(payload: dict[str, Any]) -> str | None:
     finish_reason = first_choice.get("finish_reason")
     return finish_reason if isinstance(finish_reason, str) else None
 
-_GGUF_CACHE_TYPE_ALLOWED_VALUES = (
-    "f32",
-    "f16",
-    "bf16",
-    "q8_0",
-    "q4_0",
-    "q4_1",
-    "iq4_nl",
-    "q5_0",
-    "q5_1",
-)
-_GGUF_FLASH_ATTN_ALLOWED_VALUES = ("on", "off", "auto")
-
 _VLLM_KV_CACHE_DTYPE_ALLOWED_VALUES = ("auto", "fp8", "fp8_e4m3", "fp8_e5m2", "nvfp4")
 _TRTLLM_KV_CACHE_DTYPE_ALLOWED_VALUES = ("auto", "fp8", "nvfp4")
 _SGLANG_KV_CACHE_DTYPE_ALLOWED_VALUES = (
@@ -127,13 +114,6 @@ _BACKEND_MODEL_DEFINITION_FIELDS = {
         "remote_health_check",
         "remote_max_retries",
         "remote_thinking",
-    ),
-    "llama_cpp": (
-        "gguf_n_gpu_layers",
-        "gguf_n_ctx",
-        "gguf_flash_attn",
-        "gguf_type_k",
-        "gguf_type_v",
     ),
     "llama_server": (
         "llama_server_binary",
@@ -277,18 +257,7 @@ _BACKEND_MODEL_DEFINITION_FIELDS = {
     ),
 }
 
-# llama_cpp multi-turn is text-only and depends on llama.cpp's chat-completion path.
-# TranslateGemma remains a structured translation flow rather than assistant chat.
-_GGUF_MULTI_TURN_PROMPT_FORMATS = frozenset(
-    {
-        "gemma4_template",
-        "generic",
-        "mistral_template",
-        "qwen3_template",
-    }
-)
 _THINKING_CONTROL_PROMPT_FORMATS = {
-    "llama_cpp": frozenset({"gemma4_template"}),
     "sglang_serve": frozenset({"gemma4_template"}),
     "trtllm_serve": frozenset({"gemma4_template"}),
     "vllm": frozenset({"gemma4_template", "qwen3_template"}),
@@ -301,9 +270,8 @@ _DEFAULT_RESPONSE_FORMATS = ("text",)
 _VLLM_SERVE_RESPONSE_FORMATS = ("text", "json_schema")
 
 
-def _model_supports_multi_turn(backend: str, prompt_format: str | None) -> bool:
-    normalized_backend = backend.strip().lower()
-    if normalized_backend in {
+def _model_supports_multi_turn(backend: str) -> bool:
+    return backend.strip().lower() in {
         "anthropic_remote",
         "llama_server",
         "openai_remote",
@@ -311,12 +279,7 @@ def _model_supports_multi_turn(backend: str, prompt_format: str | None) -> bool:
         "trtllm_serve",
         "vllm",
         "vllm_serve",
-    }:
-        return True
-    if normalized_backend == "llama_cpp":
-        normalized_prompt_format = (prompt_format or "").strip().lower()
-        return normalized_prompt_format in _GGUF_MULTI_TURN_PROMPT_FORMATS
-    return False
+    }
 
 
 def _model_supports_file_inputs(backend: str, remote_file_mode: str | None) -> bool:
@@ -428,8 +391,6 @@ def _native_stop_strings(prompt_format: str) -> list[str]:
         return ["<|im_end|>"]
     if prompt_format == "gemma4_template":
         return ["<turn|>"]
-    if prompt_format == "translategemma_template":
-        return ["<end_of_turn>"]
     return []
 
 
@@ -565,34 +526,6 @@ def _load_constraints_for_backend(backend: str) -> dict[str, object]:
                 "minimum": 1,
                 "step": 1,
             }
-        }
-    if normalized_backend == "llama_cpp":
-        return common_constraints | {
-            "gguf_n_ctx": {
-                "kind": "integer",
-                "minimum": 1,
-                "step": 1,
-            },
-            "gguf_flash_attn": {
-                "kind": "enum",
-                "default": "auto",
-                "allowed_values": list(_GGUF_FLASH_ATTN_ALLOWED_VALUES),
-                "examples": ["auto", "on", "off"],
-            },
-            "gguf_type_k": {
-                "kind": "string_or_null",
-                "format": "ggml_type_name",
-                "default": "f16",
-                "allowed_values": list(_GGUF_CACHE_TYPE_ALLOWED_VALUES),
-                "examples": ["f16", "q8_0", "q4_0"],
-            },
-            "gguf_type_v": {
-                "kind": "string_or_null",
-                "format": "ggml_type_name",
-                "default": "f16",
-                "allowed_values": list(_GGUF_CACHE_TYPE_ALLOWED_VALUES),
-                "examples": ["f16", "q8_0", "q4_0"],
-            },
         }
     if normalized_backend == "llama_server":
         return common_constraints | {
@@ -775,66 +708,6 @@ def _load_constraints_for_backend(backend: str) -> dict[str, object]:
             },
         }
     return common_constraints
-
-
-def _load_recommendations_for_backend(backend: str) -> dict[str, object]:
-    normalized_backend = backend.strip().lower()
-    if normalized_backend == "llama_cpp":
-        return {
-            "gguf_cache_type_pairs": {
-                "kind": "pair_presets",
-                "fields": ["gguf_type_k", "gguf_type_v"],
-                "recommended_pairs": [
-                    {
-                        "label": "f16/f16",
-                        "gguf_type_k": "f16",
-                        "gguf_type_v": "f16",
-                    },
-                    {
-                        "label": "q8_0/q8_0",
-                        "gguf_type_k": "q8_0",
-                        "gguf_type_v": "q8_0",
-                    },
-                    {
-                        "label": "q4_0/q4_0",
-                        "gguf_type_k": "q4_0",
-                        "gguf_type_v": "q4_0",
-                    },
-                ],
-                "notes": [
-                    "Service-curated presets for GGUF cache types.",
-                    "Prefer symmetric GGUF K/V pairs by default; asymmetric pairs may reduce or disable GPU offload in upstream llama.cpp.",
-                ],
-            }
-        }
-    return {}
-
-
-def _normalize_gguf_cache_type_name(cache_type: str) -> str:
-    normalized = cache_type.strip().lower()
-    if normalized == "":
-        raise ValueError("GGUF cache type must be a non-empty GGML type name")
-    if any(character not in "abcdefghijklmnopqrstuvwxyz0123456789_" for character in normalized):
-        raise ValueError("GGUF cache type must contain only letters, digits, and underscores")
-    return normalized
-
-
-def _normalize_gguf_flash_attn_mode(mode: str) -> str:
-    normalized = mode.strip().lower()
-    if normalized == "":
-        raise ValueError("gguf_flash_attn must be one of: on, off, auto")
-    if normalized not in _GGUF_FLASH_ATTN_ALLOWED_VALUES:
-        raise ValueError("gguf_flash_attn must be one of: on, off, auto")
-    return normalized
-
-
-def _resolve_gguf_cache_type_constant(cache_type: str, *, llama_cpp_module: object):
-    normalized = _normalize_gguf_cache_type_name(cache_type)
-    constant_name = f"GGML_TYPE_{normalized.upper()}"
-    for namespace in (llama_cpp_module, getattr(llama_cpp_module, "llama_cpp", None)):
-        if namespace is not None and hasattr(namespace, constant_name):
-            return getattr(namespace, constant_name)
-    raise ValueError(f"unsupported GGUF cache type: {cache_type!r}")
 
 
 def _model_definition_payload(model_settings: object, *, resolved_backend: str) -> dict[str, object | None]:

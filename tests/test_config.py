@@ -449,40 +449,13 @@ class ConfigTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         load_settings(path)
 
-    def test_load_settings_reads_llama_cpp_backend_specific_fields(self) -> None:
+    def test_load_settings_rejects_invalid_llama_server_flash_attn(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "settings.json"
-            path.write_text(
-                (
-                    "{\n"
-                    '  "engine": {\n'
-                    '    "backend": "llama_cpp",\n'
-                    '    "models": {\n'
-                    '      "test-gguf": {\n'
-                    '        "model_path": "/models/test.gguf",\n'
-                    '        "backend": "llama_cpp",\n'
-                    '        "gguf_n_gpu_layers": 42,\n'
-                    '        "gguf_n_ctx": 8192,\n'
-                    '        "gguf_flash_attn": "off",\n'
-                    '        "gguf_type_k": "q8_0",\n'
-                    '        "gguf_type_v": "q4_0"\n'
-                    "      }\n"
-                    "    }\n"
-                    "  }\n"
-                    "}\n"
-                ),
-                encoding="utf-8",
-            )
-
-            settings = load_settings(path)
-
-        model = settings.engine.models["test-gguf"]
-        self.assertEqual(model.backend, "llama_cpp")
-        self.assertEqual(model.gguf_n_gpu_layers, 42)
-        self.assertEqual(model.gguf_n_ctx, 8192)
-        self.assertEqual(model.gguf_flash_attn, "off")
-        self.assertEqual(model.gguf_type_k, "q8_0")
-        self.assertEqual(model.gguf_type_v, "q4_0")
+            model = {"backend": "llama_server", "model_path": "/models/test.gguf", "llama_server_flash_attn": "bad"}
+            path.write_text(json.dumps({"engine": {"models": {"local": model}}}), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "llama_server_flash_attn"):
+                load_settings(path)
 
     def test_load_settings_reads_openai_remote_model_without_model_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -168,7 +168,7 @@ class VllmApplyLoadOverrideTests(unittest.TestCase):
             _router()._apply_load_override(
                 _vllm_model(),
                 resolved_backend="vllm",
-                load_override={"gguf_n_ctx": 4096},
+                load_override={"llama_server_n_ctx": 4096},
             )
 
     def test_invalid_max_model_len_is_rejected(self) -> None:

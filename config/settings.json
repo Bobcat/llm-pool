@@ -24,41 +24,6 @@
       "idle_state_ttl_s": 300
     },
     "models": {
-      "google_gemma-4-E2B-it-Q8_0-gguf": {
-        "model_path": "/home/gunnar/models/google_gemma-4-E2B-it-Q8_0/google_gemma-4-E2B-it-Q8_0.gguf",
-        "backend": "llama_cpp",
-        "prompt_format": "gemma4_template",
-        "enable_thinking": false,
-        "gguf_n_ctx": 16384,
-        "gguf_flash_attn": "auto",
-        "enabled": false
-      },
-      "google_gemma-4-E4B-it-Q8_0-gguf": {
-        "model_path": "/home/gunnar/models/google_gemma-4-E4B-it-Q8_0/google_gemma-4-E4B-it-Q8_0.gguf",
-        "backend": "llama_cpp",
-        "prompt_format": "gemma4_template",
-        "enable_thinking": false,
-        "gguf_n_ctx": 16384,
-        "gguf_flash_attn": "auto",
-        "enabled": false
-      },
-      "google_gemma-4-E4B-it-Q5_K_M-gguf": {
-        "model_path": "/home/gunnar/models/google_gemma-4-E4B-it-Q5_K_M/google_gemma-4-E4B-it-Q5_K_M.gguf",
-        "backend": "llama_cpp",
-        "prompt_format": "gemma4_template",
-        "enable_thinking": false,
-        "gguf_n_ctx": 16384,
-        "gguf_flash_attn": "auto",
-        "enabled": false
-      },
-      "google_gemma-4-31B-it-gguf": {
-        "model_path": "/home/gunnar/models/gemma-4-31B-it-Q6_K_L/google_gemma-4-31B-it-Q6_K_L.gguf",
-        "backend": "llama_cpp",
-        "prompt_format": "gemma4_template",
-        "enable_thinking": false,
-        "gguf_flash_attn": "auto",
-        "enabled": false
-      },
       "gemma-4-e4b-it-unsloth-nvfp4-vllm-serve": {
         "backend": "vllm_serve",
         "model_path": null,
@@ -524,38 +489,6 @@
         "llama_server_spec_draft_p_min": 0.0,
         "llama_server_spec_draft_ngl": "999",
         "llama_server_reasoning": "off",
-        "enabled": false
-      },
-      "translategemma-12b-it-q5-k-m-gguf": {
-        "model_path": "/home/gunnar/models/translategemma-12b-it-GGUF/translategemma-12b-it-Q5_K_M.gguf",
-        "backend": "llama_cpp",
-        "prompt_format": "translategemma_template",
-        "gguf_n_ctx": 2048,
-        "gguf_flash_attn": "auto",
-        "enabled": false
-      },
-      "translategemma-4b-it-q6-k-gguf": {
-        "model_path": "/home/gunnar/models/translategemma-4b-it-GGUF/translategemma-4b-it.Q6_K.gguf",
-        "backend": "llama_cpp",
-        "prompt_format": "translategemma_template",
-        "gguf_n_ctx": 2048,
-        "gguf_flash_attn": "auto",
-        "enabled": false
-      },
-      "eurollm-22b-instruct-2512-q5-k-m-gguf": {
-        "model_path": "/home/gunnar/models/EuroLLM-22B-Instruct-2512-Q5_K_M/utter-project_EuroLLM-22B-Instruct-2512-Q5_K_M.gguf",
-        "backend": "llama_cpp",
-        "prompt_format": "generic",
-        "enable_thinking": false,
-        "gguf_flash_attn": "auto",
-        "enabled": false
-      },
-      "eurollm-9b-instruct-q5-k-m-gguf": {
-        "model_path": "/home/gunnar/models/EuroLLM-9B-Instruct-Q5_K_M/EuroLLM-9B-Instruct-Q5_K_M.gguf",
-        "backend": "llama_cpp",
-        "prompt_format": "generic",
-        "enable_thinking": false,
-        "gguf_flash_attn": "auto",
         "enabled": false
       },
       "nemotron-3.5-lightning-30b-a3b-nvfp4-vllm-serve": {
