@@ -159,7 +159,7 @@ Vul na goedkeuring van een fase de nieuwe totalen in met de nettoverandering sin
 | 1 · CT2 | 10.691 (−372) | 11.484 (−405) | [`1775611`](https://github.com/Bobcat/llm-pool/commit/177561106f4715c8b07ae85834e6a3a8bbb691b2) |
 | 2 · ExLlamaV3 | 10.178 (−513) | 11.114 (−370) | [`b10361d`](https://github.com/Bobcat/llm-pool/commit/b10361d836da76d4c997dd09a08e75a183d5ead2) |
 | 3 · llama_cpp | 9.410 (−768) | 10.033 (−1.081) | [`0ebb211`](https://github.com/Bobcat/llm-pool/commit/0ebb211dcc3091def11d1bbbd961a06b96285fa6) |
-| 4 · vLLM en gedeelde code | | | |
+| 4 · vLLM en gedeelde code | 8.684 (−726) | 9.581 (−452) | [`419894a`](https://github.com/Bobcat/llm-pool/commit/419894aa5f19d5f2cbb0ec99fd44f41224907ad1) |
 | 5 · Ingebruikname | | | |
 | 6 · Modelbestanden | | | |
 | 7 · Python-omgeving | | | |
@@ -183,3 +183,13 @@ De basiscatalogus telt 21 profielen en de samengevoegde testcatalogus 25. Alle r
 TranslateGemma is buiten gebruik. De API wees elk oud taalveld af met HTTP 422 en gaf gewone vertaalinstructies door aan de stub. Het beheerde GGUF-profiel behield het beeldprojectie- en draftmodel bij een gesimuleerde laadproef met 8.192 tokens. De proef met echte modellen volgt in fase 5.
 
 De service kromp 8 regels meer dan de bovengrens van de raming. De opruimcode voor `llm` verviel al in deze fase. De tests krompen 56 regels meer dan geraamd. De API-test voor laadopties gebruikt nu de router met twee gesimuleerde runtimes. Daardoor kon de handgeschreven beheerrespons vervallen.
+
+**Fase 4.** Alle 289 tests slaagden, waaronder 46 API-tests. Er vervielen 19 adaptertests. Twee tests voor laadopties zijn samengevoegd met de bestaande tests voor `vllm_serve`. De test voor de denkmodi van Gemma 4 gebruikt nu ook die backend. Er zijn geen tests toegevoegd of overgeslagen. De losse Qwen-smoketest viel buiten de unittest-telling.
+
+Ook met de vier verwijderde adapters en lokale inferentiepakketten zoals vLLM, PyTorch en Transformers geblokkeerd slaagde de suite zonder importpogingen. De tests dekken laden, streaming, annuleren, toolaanroepen, reasoning en ontladen. Bij een aparte API-proef gaven de MinerU- en PaddleOCR-profielen een synthetische pagina, tekst en een stopwaarde door aan een gesimuleerde server. De proef meet geen OCR-kwaliteit.
+
+De basiscatalogus telt 19 profielen. De samengevoegde testcatalogus telt 22, waarvan drie ingeschakeld vóór de geïsoleerde API-proef. De volgorde, instellingen en beheergegevens van alle behouden profielen bleven gelijk. Verwijder bij de uitrol ook de lokale override voor `gemma-4-26b-a4b-it-nvidia-nvfp4-vllm` en het lokale profiel `llama-joycaption-beta-one-hf-llava`.
+
+De service kromp in deze fase 9 regels minder dan de kleinste geraamde afname. Een deel van de gedeelde opruimcode verviel al in fase 2 en 3. De afname van de testcode valt binnen de raming.
+
+**Totaal na fase 4.** De service kromp met 2.379 regels (21,5%) en de tests met 2.308 regels (19,4%). De afname van de servicecode valt binnen de oorspronkelijke raming. De tests krompen 138 regels meer dan de grootste geraamde afname, vooral door hergebruik van de stub en de beheerde adapters in router- en API-tests.
