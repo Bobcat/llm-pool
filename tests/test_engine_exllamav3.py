@@ -11,7 +11,6 @@ if HAS_PYDANTIC:
     from app.config import DecodingDefaults
     from app.config import ModelSettings
     import app.engine.exllamav3 as exllama_module
-    from app.schemas import DecodingParams
     from app.schemas import ResponseRequest
 
 
@@ -80,7 +79,7 @@ class ExLlamaV3EngineTests(unittest.TestCase):
         self.assertTrue(call["add_generation_prompt"])
         self.assertFalse(call["enable_thinking"])
 
-    def test_complete_ignores_beam_size_and_logs(self) -> None:
+    def test_complete_reports_generation_metrics_and_native_stops(self) -> None:
         class FakePromptIds:
             shape = (1, 3)
 
@@ -146,7 +145,6 @@ class ExLlamaV3EngineTests(unittest.TestCase):
 
         engine = exllama_module.ExLlamaV3Engine.__new__(exllama_module.ExLlamaV3Engine)
         engine.decoding_defaults = DecodingDefaults(
-            beam_size=1,
             top_k=40,
             top_p=0.9,
             temperature=0.7,
@@ -160,18 +158,13 @@ class ExLlamaV3EngineTests(unittest.TestCase):
         request = ResponseRequest(
             model="exl-model",
             input="hello",
-            decoding=DecodingParams(beam_size=7),
         )
 
-        with mock.patch.object(exllama_module.LOGGER, "info") as info_log:
-            result = engine.complete(request)
+        result = engine.complete(request)
 
         self.assertEqual(result.text, "done")
         self.assertEqual(result.metrics.engine_output_tokens, 2)
         self.assertGreater(result.metrics.gpu_generate_total_ms, 0.0)
-        info_log.assert_called_once()
-        self.assertEqual(info_log.call_args[0][1], 7)
-        self.assertEqual(info_log.call_args[0][2], "exl-model")
         self.assertIn("<turn|>", runtime.generator._job.kwargs["stop_conditions"])
 
 

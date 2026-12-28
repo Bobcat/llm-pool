@@ -155,11 +155,17 @@ Vul na goedkeuring van een fase de nieuwe totalen in met de nettoverandering sin
 | Fase | Service LOC (Δ) | Tests LOC (Δ) | Commits |
 | --- | ---: | ---: | --- |
 | Uitgangsmeting | 11.063 | 11.889 | [`6fdf6b5`](https://github.com/Bobcat/llm-pool/commit/6fdf6b50027058ba7e8576867817179e1bde577f) |
-| 0 · Nulmeting | | | |
-| 1 · CT2 | | | |
+| 0 · Nulmeting | 11.063 (0) | 11.889 (0) | [`579b9d0`](https://github.com/Bobcat/llm-pool/commit/579b9d0b9ab88659e32c83cf83f119816a7786ee) |
+| 1 · CT2 | 10.691 (−372) | 11.484 (−405) | [PR #19](https://github.com/Bobcat/llm-pool/pull/19/commits) |
 | 2 · ExLlamaV3 | | | |
 | 3 · llama_cpp | | | |
 | 4 · vLLM en gedeelde code | | | |
 | 5 · Ingebruikname | | | |
 | 6 · Modelbestanden | | | |
 | 7 · Python-omgeving | | | |
+
+**Fase 0.** Op `958b2bd` slaagden alle 349 tests, waaronder 42 API-tests. Er zijn geen tests overgeslagen. De basiscatalogus bevatte 30 profielen en de samengevoegde catalogus 35. Alleen `phi-4-ct2-int8` erfde de standaardbackend. De lokale configuratie bevatte geen override voor dat profiel. De meting omvat geen laadproeven met echte modellen.
+
+**Fase 1.** Alle 343 tests slaagden, waaronder 44 API-tests. Negen CT2-tests vervielen en er kwamen drie regressietests bij. Geen enkele test is overgeslagen. Ook met CT2-imports geblokkeerd slaagde de suite zonder importpogingen. De catalogi bevatten nu 29 en 34 profielen. Alle behouden velden van de overige profielen zijn ongewijzigd.
+
+De service kromp 12 regels meer dan de bovengrens van de raming. Naast de adapter (288 regels) verdwenen netto 84 regels uit de overige servicecode, waaronder de verwerking van `beam_size`. De routertests krompen met 103 regels doordat ze de bestaande stub konden gebruiken. Dat verklaart het grootste deel van de extra besparing op testcode.

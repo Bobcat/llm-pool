@@ -302,7 +302,6 @@ Some current decoding fields map cleanly to common OpenAI-compatible APIs:
 
 Some fields are not consistently supported:
 
-- `beam_size`
 - `top_k`
 - `repetition_penalty`
 

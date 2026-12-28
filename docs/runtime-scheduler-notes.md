@@ -2,7 +2,7 @@
 
 Companion working tracker: [runtime-scheduler-tracker.md](runtime-scheduler-tracker.md)
 
-This note captures the scheduler design discussion around CT2, ExLlamaV3, and other `llm-pool` backends.
+This note records the original scheduler design. The CT2 examples describe the retired adapter.
 
 It is intentionally a design note, not an implementation spec.
 

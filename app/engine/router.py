@@ -1564,8 +1564,6 @@ class ModelRouterEngine:
         engine_module = import_module("app.engine")
         if backend == "anthropic_remote":
             return engine_module.AnthropicRemoteEngine(settings)
-        if backend == "ct2":
-            return engine_module.Ct2Engine(settings)
         if backend == "exllamav3":
             return engine_module.ExLlamaV3Engine(settings)
         if backend == "llama_cpp":

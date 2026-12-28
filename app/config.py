@@ -52,7 +52,6 @@ class ModelSettings:
     model_path: str | None
     backend: str | None = None
     device: str = "cuda"
-    compute_type: str = "int8"
     prompt_format: str = "generic"
     enable_thinking: bool | None = None
     enabled: bool = True
@@ -198,7 +197,6 @@ class ModelSettings:
 
 @dataclass(frozen=True)
 class DecodingDefaults:
-    beam_size: int = 1
     top_k: int = 1
     top_p: float = 1.0
     temperature: float = 0.1
@@ -408,7 +406,6 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             backend=backend,
             display=display,
             device=str(model_payload.get("device", "cuda")),
-            compute_type=str(model_payload.get("compute_type", "int8")),
             prompt_format=str(model_payload.get("prompt_format", "generic")),
             enable_thinking=(
                 bool(model_payload["enable_thinking"])
@@ -726,7 +723,6 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             backend=str(engine_payload.get("backend", "stub")),
             models=models,
             decoding=DecodingDefaults(
-                beam_size=int(decoding_payload.get("beam_size", 1)),
                 top_k=int(decoding_payload.get("top_k", 1)),
                 top_p=float(decoding_payload.get("top_p", 1.0)),
                 temperature=float(decoding_payload.get("temperature", 0.1)),

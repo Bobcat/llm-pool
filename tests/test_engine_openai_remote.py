@@ -132,7 +132,6 @@ class OpenAIRemoteEngineTests(unittest.TestCase):
                         allow_remote=True,
                         prompt_cache_key="chat-123",
                         decoding=DecodingParams(
-                            beam_size=2,
                             top_k=7,
                             top_p=0.8,
                             temperature=0.2,
@@ -316,7 +315,6 @@ class OpenAIRemoteEngineTests(unittest.TestCase):
                 prompt_cache_key="chat-123",
             ),
             decoding=ResolvedDecoding(
-                beam_size=1,
                 top_k=1,
                 top_p=1.0,
                 temperature=0.2,
@@ -514,7 +512,6 @@ class OpenAIRemoteEngineTests(unittest.TestCase):
                 thinking="enabled",
             ),
             decoding=ResolvedDecoding(
-                beam_size=1,
                 top_k=1,
                 top_p=0.8,
                 temperature=0.2,
@@ -569,7 +566,6 @@ class OpenAIRemoteEngineTests(unittest.TestCase):
                 thinking="enabled",
             ),
             decoding=ResolvedDecoding(
-                beam_size=1,
                 top_k=1,
                 top_p=0.95,
                 temperature=0.6,
@@ -609,7 +605,6 @@ class OpenAIRemoteEngineTests(unittest.TestCase):
                 thinking="disabled",
             ),
             decoding=ResolvedDecoding(
-                beam_size=1,
                 top_k=1,
                 top_p=1.0,
                 temperature=0.0,

@@ -12,6 +12,21 @@ from app.config import load_settings
 
 
 class ConfigTests(unittest.TestCase):
+    def test_catalog_profiles_have_explicit_non_stub_backends(self) -> None:
+        engine = json.loads(DEFAULT_SETTINGS_PATH.read_text(encoding="utf-8"))["engine"]
+        self.assertNotIn("backend", engine)
+        with tempfile.TemporaryDirectory() as tmpdir, patch.dict(
+            os.environ, LLM_POOL_LOCAL_SETTINGS_PATH=str(Path(tmpdir) / "missing.json")
+        ):
+            base = load_settings(DEFAULT_SETTINGS_PATH).engine.models
+        self.assertEqual(set(base), set(engine["models"]))
+        merged = load_settings(DEFAULT_SETTINGS_PATH).engine.models
+        for catalog, models in (("base", base), ("merged", merged)):
+            for name, model in models.items():
+                with self.subTest(catalog=catalog, model=name):
+                    self.assertIsNotNone(model.backend)
+                    self.assertNotEqual(model.backend, "stub")
+
     def test_default_settings_include_sglang_gemma4_model(self) -> None:
         settings = load_settings()
         model = settings.engine.models[
@@ -77,7 +92,7 @@ class ConfigTests(unittest.TestCase):
                 {"max_output_tokens": 0},
                 {"max_output_tokens": 8193},
                 {"backend": "openai_remote", "max_output_tokens": 8192},
-                {"backend": "ct2", "max_output_tokens": 8192},
+                {"backend": "llama_server", "max_output_tokens": 8192},
                 {"remote_fixed_sampling": True},
                 {"recommended_decoding": {"high": {"top_k": 10}}},
                 {"recommended_decoding": {"default": {"max_tokens": 4000}}},
@@ -86,7 +101,7 @@ class ConfigTests(unittest.TestCase):
                 {"recommended_decoding": {"default": {"repetition_penalty": 0}}},
                 {"recommended_decoding": {"default": {"temperature": None}}},
                 {"backend": "openai_remote", "recommended_decoding": {"default": {"top_k": 10}}},
-                {"backend": "ct2", "recommended_decoding": {"default": {"temperature": 1}}},
+                {"backend": "llama_server", "recommended_decoding": {"default": {"temperature": 1}}},
             ):
                 model = {"model_path": "/model", "backend": "vllm_serve", "reasoning_efforts": ["none", "low"], **fields}
                 path.write_text(json.dumps({"engine": {"models": {"chat": model}}}))
@@ -226,9 +241,8 @@ class ConfigTests(unittest.TestCase):
                     "{\n"
                     '  "service": {"host": "0.0.0.0", "port": 9999, "log_level": "debug"},\n'
                     '  "engine": {\n'
-                    '    "backend": "ct2",\n'
+                    '    "backend": "llama_server",\n'
                     '    "decoding": {\n'
-                    '      "beam_size": 2,\n'
                     '      "top_k": 3,\n'
                     '      "top_p": 0.7,\n'
                     '      "temperature": 0.2,\n'
@@ -240,7 +254,6 @@ class ConfigTests(unittest.TestCase):
                     '      "test-model": {\n'
                     '        "model_path": "/models/test",\n'
                     '        "device": "cpu",\n'
-                    '        "compute_type": "float32",\n'
                     '        "prompt_format": "qwen3_template",\n'
                     '        "enable_thinking": false,\n'
                     '        "target_inflight": 3,\n'
@@ -257,17 +270,15 @@ class ConfigTests(unittest.TestCase):
 
         self.assertEqual(settings.service.host, "0.0.0.0")
         self.assertEqual(settings.service.port, 9999)
-        self.assertEqual(settings.engine.backend, "ct2")
+        self.assertEqual(settings.engine.backend, "llama_server")
         self.assertEqual(settings.engine.models["test-model"].model_path, "/models/test")
         self.assertEqual(settings.engine.models["test-model"].device, "cpu")
-        self.assertEqual(settings.engine.models["test-model"].compute_type, "float32")
         self.assertEqual(settings.engine.models["test-model"].prompt_format, "qwen3_template")
         self.assertFalse(settings.engine.models["test-model"].enable_thinking)
         self.assertEqual(settings.engine.models["test-model"].replicas, 1)
         self.assertEqual(settings.engine.models["test-model"].replica_max, 1)
         self.assertEqual(settings.engine.models["test-model"].target_inflight, 3)
         self.assertFalse(settings.engine.models["test-model"].enabled)
-        self.assertEqual(settings.engine.decoding.beam_size, 2)
         self.assertEqual(settings.engine.decoding.top_k, 3)
         self.assertEqual(settings.engine.decoding.top_p, 0.7)
         self.assertEqual(settings.engine.decoding.temperature, 0.2)
@@ -290,9 +301,8 @@ class ConfigTests(unittest.TestCase):
                     "{\n"
                     '  "service": {"host": "127.0.0.1", "port": 8011, "log_level": "info"},\n'
                     '  "engine": {\n'
-                    '    "backend": "ct2",\n'
+                    '    "backend": "llama_server",\n'
                     '    "decoding": {\n'
-                    '      "beam_size": 1,\n'
                     '      "top_k": 1,\n'
                     '      "top_p": 1.0,\n'
                     '      "temperature": 0.1,\n'
@@ -301,10 +311,9 @@ class ConfigTests(unittest.TestCase):
                     '      "stop": ["<|im_end|>"]\n'
                     "    },\n"
                     '    "models": {\n'
-                    '      "eurollm-9b-ct2-int8": {\n'
+                    '      "eurollm-9b": {\n'
                     '        "model_path": "/models/eurollm",\n'
                     '        "device": "cuda",\n'
-                    '        "compute_type": "int8",\n'
                     '        "prompt_format": "generic",\n'
                     '        "enabled": true\n'
                     "      }\n"
@@ -328,7 +337,6 @@ class ConfigTests(unittest.TestCase):
                     '      "new-model": {\n'
                     '        "model_path": "/models/new",\n'
                     '        "device": "cuda",\n'
-                    '        "compute_type": "float16",\n'
                     '        "prompt_format": "qwen3_template",\n'
                     '        "enable_thinking": false,\n'
                     '        "enabled": false\n'
@@ -352,13 +360,12 @@ class ConfigTests(unittest.TestCase):
 
         self.assertEqual(settings.service.host, "127.0.0.1")
         self.assertEqual(settings.service.port, 18011)
-        self.assertIn("eurollm-9b-ct2-int8", settings.engine.models)
+        self.assertIn("eurollm-9b", settings.engine.models)
         self.assertIn("new-model", settings.engine.models)
         self.assertEqual(settings.engine.models["new-model"].prompt_format, "qwen3_template")
         self.assertFalse(settings.engine.models["new-model"].enable_thinking)
-        self.assertTrue(settings.engine.models["eurollm-9b-ct2-int8"].enabled)
+        self.assertTrue(settings.engine.models["eurollm-9b"].enabled)
         self.assertFalse(settings.engine.models["new-model"].enabled)
-        self.assertEqual(settings.engine.decoding.beam_size, 1)
         self.assertEqual(settings.engine.decoding.top_k, 7)
         self.assertEqual(settings.engine.decoding.top_p, 1.0)
         self.assertEqual(settings.engine.decoding.temperature, 0.4)
@@ -371,7 +378,7 @@ class ConfigTests(unittest.TestCase):
                 (
                     "{\n"
                     '  "engine": {\n'
-                    '    "backend": "ct2",\n'
+                    '    "backend": "llama_server",\n'
                     '    "models": {\n'
                     '      "test-model": {\n'
                     '        "model_path": "/models/test"\n'
@@ -453,7 +460,7 @@ class ConfigTests(unittest.TestCase):
                 (
                     "{\n"
                     '  "engine": {\n'
-                    '    "backend": "ct2",\n'
+                    '    "backend": "llama_server",\n'
                     '    "models": {\n'
                     '      "mixtral-exl3": {\n'
                     '        "model_path": "/models/mixtral-exl3",\n'

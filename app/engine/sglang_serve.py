@@ -131,7 +131,6 @@ class SglangServeEngine:
             raise ValueError(f"unknown model: {request.model!r}")
 
         decoding = self._resolve_decoding(request.decoding)
-        self._log_unsupported_decoding(request)
         payload = self._chat_completions_payload(
             runtime=runtime,
             request=request,
@@ -589,31 +588,9 @@ class SglangServeEngine:
             output_tokens = max(0, total_tokens - prompt_tokens)
         return prompt_tokens, output_tokens
 
-    @staticmethod
-    def _log_unsupported_decoding(request: ResponseRequest) -> None:
-        if request.decoding.beam_size is None:
-            return
-        LOGGER.info(
-            "%s",
-            json.dumps(
-                {
-                    "event": "llm_pool.sglang_serve_unsupported_decoding",
-                    "ignored": {"beam_size": request.decoding.beam_size},
-                    "model": request.model,
-                },
-                ensure_ascii=True,
-                sort_keys=True,
-            ),
-        )
-
     def _resolve_decoding(self, request_decoding: DecodingParams) -> ResolvedDecoding:
         defaults = self.decoding_defaults
         return ResolvedDecoding(
-            beam_size=(
-                request_decoding.beam_size
-                if request_decoding.beam_size is not None
-                else defaults.beam_size
-            ),
             top_k=request_decoding.top_k if request_decoding.top_k is not None else defaults.top_k,
             top_p=request_decoding.top_p if request_decoding.top_p is not None else defaults.top_p,
             temperature=(
