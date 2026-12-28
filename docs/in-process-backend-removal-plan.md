@@ -60,7 +60,7 @@ Controleer vóór uitrol of Translation Services of LLM Workbench nog `translate
 
 Verwijder de twee ingebouwde Gemma-profielen en het lokale JoyCaption-profiel. Verwijder `app/engine/vllm.py`, `tests/test_engine_vllm.py` en `tests/smoke_vllm_qwen.py`. Behoud de `vllm_*`-opties voor `vllm_serve` en zet relevante tests in `tests/test_vllm_load_override.py` daarop over.
 
-Verwijder `_native_stop_strings`, `_merge_stop_strings` en `_empty_cuda_allocator_cache`. Schrap in `_cleanup_runtime` de resterende opruimcode voor `llm` en `tokenizer`. Behoud `runtime.close()` voor beheerde subprocessen. Werk `README.md`, `docs/runtime-admin-api.md` en de serviceomschrijving bij.
+Verwijder `_native_stop_strings`, `_merge_stop_strings` en `_empty_cuda_allocator_cache`. Schrap in `_cleanup_runtime` de resterende opruimcode voor `tokenizer`. Behoud `runtime.close()` voor beheerde subprocessen. Werk `README.md` en `docs/runtime-admin-api.md` bij.
 
 **Controle** — test laden, streaming, annuleren, tool calling, reasoning en ontladen via `vllm_serve`. Test beeldinvoer met een synthetische pagina voor MinerU en PaddleOCR. Controleer dat de pool zelf geen lokaal inferentiepakket meer hoeft te importeren.
 
@@ -158,7 +158,7 @@ Vul na goedkeuring van een fase de nieuwe totalen in met de nettoverandering sin
 | 0 · Nulmeting | 11.063 (0) | 11.889 (0) | [`579b9d0`](https://github.com/Bobcat/llm-pool/commit/579b9d0b9ab88659e32c83cf83f119816a7786ee) |
 | 1 · CT2 | 10.691 (−372) | 11.484 (−405) | [`1775611`](https://github.com/Bobcat/llm-pool/commit/177561106f4715c8b07ae85834e6a3a8bbb691b2) |
 | 2 · ExLlamaV3 | 10.178 (−513) | 11.114 (−370) | [`b10361d`](https://github.com/Bobcat/llm-pool/commit/b10361d836da76d4c997dd09a08e75a183d5ead2) |
-| 3 · llama_cpp | | | |
+| 3 · llama_cpp | 9.410 (−768) | 10.033 (−1.081) | [`0ebb211`](https://github.com/Bobcat/llm-pool/commit/0ebb211dcc3091def11d1bbbd961a06b96285fa6) |
 | 4 · vLLM en gedeelde code | | | |
 | 5 · Ingebruikname | | | |
 | 6 · Modelbestanden | | | |
@@ -175,3 +175,11 @@ De service kromp 12 regels meer dan de bovengrens van de raming. Naast de adapte
 De basiscatalogus telt nog steeds 29 profielen. In de afgeschermde testkopie van de lokale overrides verviel alleen het EXL3-profiel. De overige 33 profielen behielden hun volgorde en alle resterende instellingen. Pas bij de uitrol in fase 5 dezelfde verwijderingen toe op de dan actuele lokale configuratie.
 
 De service kromp 3 regels meer dan de bovengrens van de raming en de tests 5 regels meer. De opruimcode voor `generator`, `cache`, `model`, `job_class` en `sampler_class` verviel al in fase 2 omdat alleen ExLlamaV3 deze attributen gebruikte.
+
+**Fase 3.** Alle 310 tests slaagden, waaronder 46 API-tests. Er vervielen 28 tests en er kwamen twee bij. Eén test voor gesprekken met meerdere beurten verhuisde naar `llama_server`. Geen enkele test is overgeslagen. Ook met CT2, ExLlamaV3 en `llama_cpp` geblokkeerd slaagde de suite zonder importpogingen.
+
+De basiscatalogus telt 21 profielen en de samengevoegde testcatalogus 25. Alle resterende instellingen en de volgorde bleven gelijk. Verwijder bij de uitrol ook de lokale overrides voor `google_gemma-4-E4B-it-Q8_0-gguf` en `translategemma-12b-it-q5-k-m-gguf`. De eerste schakelde automatisch laden in. In de testkopie bleven drie profielen ingeschakeld. Voor de API-proef zijn alle 25 profielen in een aparte kopie uitgeschakeld.
+
+TranslateGemma is buiten gebruik. De API wees elk oud taalveld af met HTTP 422 en gaf gewone vertaalinstructies door aan de stub. Het beheerde GGUF-profiel behield het beeldprojectie- en draftmodel bij een gesimuleerde laadproef met 8.192 tokens. De proef met echte modellen volgt in fase 5.
+
+De service kromp 8 regels meer dan de bovengrens van de raming. De opruimcode voor `llm` verviel al in deze fase. De tests krompen 56 regels meer dan geraamd. De API-test voor laadopties gebruikt nu de router met twee gesimuleerde runtimes. Daardoor kon de handgeschreven beheerrespons vervallen.
