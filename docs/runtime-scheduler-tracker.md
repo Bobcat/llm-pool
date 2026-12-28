@@ -63,7 +63,6 @@ Status: `done`
 - the initial default for `target_inflight` is `1`
 - `runtime_inflight` should mean jobs that are past the scheduler-owned cancel boundary
 - if a backend cannot honestly support `target_inflight > 1` yet, the implementation should clamp rather than pretend
-- ExLlamaV3 should move toward one loaded runtime with multiple in-flight jobs, not multiple runtimes for the same model
 - the first scheduler implementation should live in a dedicated helper owned by `ModelRouterEngine`, not in FastAPI request handlers
 - the first scheduler implementation should use the current synchronous request API:
   enqueue in the engine

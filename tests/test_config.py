@@ -253,7 +253,6 @@ class ConfigTests(unittest.TestCase):
                     '    "models": {\n'
                     '      "test-model": {\n'
                     '        "model_path": "/models/test",\n'
-                    '        "device": "cpu",\n'
                     '        "prompt_format": "qwen3_template",\n'
                     '        "enable_thinking": false,\n'
                     '        "target_inflight": 3,\n'
@@ -272,7 +271,6 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(settings.service.port, 9999)
         self.assertEqual(settings.engine.backend, "llama_server")
         self.assertEqual(settings.engine.models["test-model"].model_path, "/models/test")
-        self.assertEqual(settings.engine.models["test-model"].device, "cpu")
         self.assertEqual(settings.engine.models["test-model"].prompt_format, "qwen3_template")
         self.assertFalse(settings.engine.models["test-model"].enable_thinking)
         self.assertEqual(settings.engine.models["test-model"].replicas, 1)
@@ -313,7 +311,6 @@ class ConfigTests(unittest.TestCase):
                     '    "models": {\n'
                     '      "eurollm-9b": {\n'
                     '        "model_path": "/models/eurollm",\n'
-                    '        "device": "cuda",\n'
                     '        "prompt_format": "generic",\n'
                     '        "enabled": true\n'
                     "      }\n"
@@ -336,7 +333,6 @@ class ConfigTests(unittest.TestCase):
                     '    "models": {\n'
                     '      "new-model": {\n'
                     '        "model_path": "/models/new",\n'
-                    '        "device": "cuda",\n'
                     '        "prompt_format": "qwen3_template",\n'
                     '        "enable_thinking": false,\n'
                     '        "enabled": false\n'
@@ -452,49 +448,6 @@ class ConfigTests(unittest.TestCase):
 
                     with self.assertRaises(ValueError):
                         load_settings(path)
-
-    def test_load_settings_reads_model_backend_specific_fields(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            path = Path(tmpdir) / "settings.json"
-            path.write_text(
-                (
-                    "{\n"
-                    '  "engine": {\n'
-                    '    "backend": "llama_server",\n'
-                    '    "models": {\n'
-                    '      "mixtral-exl3": {\n'
-                    '        "model_path": "/models/mixtral-exl3",\n'
-                    '        "backend": "exllamav3",\n'
-                    '        "exllama_cache_size": 16384,\n'
-                    '        "exllama_cache_quant": "8,4",\n'
-                    '        "exllama_gpu_split": "24,24",\n'
-                    '        "exllama_tensor_parallel": true,\n'
-                    '        "exllama_tp_backend": "native",\n'
-                    '        "exllama_max_batch_size": 32,\n'
-                    '        "exllama_max_chunk_size": 1024,\n'
-                    '        "exllama_max_q_size": 6,\n'
-                    '        "exllama_max_rq_tokens": 2048\n'
-                    "      }\n"
-                    "    }\n"
-                    "  }\n"
-                    "}\n"
-                ),
-                encoding="utf-8",
-            )
-
-            settings = load_settings(path)
-
-        model = settings.engine.models["mixtral-exl3"]
-        self.assertEqual(model.backend, "exllamav3")
-        self.assertEqual(model.exllama_cache_size, 16384)
-        self.assertEqual(model.exllama_cache_quant, "8,4")
-        self.assertEqual(model.exllama_gpu_split, "24,24")
-        self.assertTrue(model.exllama_tensor_parallel)
-        self.assertEqual(model.exllama_tp_backend, "native")
-        self.assertEqual(model.exllama_max_batch_size, 32)
-        self.assertEqual(model.exllama_max_chunk_size, 1024)
-        self.assertEqual(model.exllama_max_q_size, 6)
-        self.assertEqual(model.exllama_max_rq_tokens, 2048)
 
     def test_load_settings_reads_llama_cpp_backend_specific_fields(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:

@@ -40,7 +40,7 @@ Verwijder het lokale profiel voor Gemma 4 12B EXL3, `app/engine/exllamav3.py` en
 
 Stel vóór het verwijderen van de eerste laadoptie `extra="forbid"` in op `AdminLoadRequest`. Zo wijst de beheer-API ook onbekende opties van scripts en opgeslagen aanvragen af. Documenteer het verschil tussen een onbekend veld (HTTP 422) en een bekende optie voor een verkeerde backend (HTTP 400).
 
-Valideer in `load_model` de laadopties met `_apply_load_override` binnen `_state_lock` vóór je de modelstatus wijzigt. Zet pas daarna de status op `loading`, wis `last_error` en sla `load_override` op. Nu kan een model na HTTP 400 op `loading` blijven staan.
+Valideer in `load_model` de laadopties met `_apply_load_override` binnen `_state_lock` vóór je de modelstatus wijzigt. Zet pas daarna de status op `loading`, wis `last_error` en sla `load_override` op. Vóór deze wijziging kon een model na HTTP 400 op `loading` blijven staan.
 
 **Controle** — de beheer-API toont geen ExLlama-opties meer. Test dat `exllama_cache_size` op een ongeladen model HTTP 422 geeft en de laadfunctie niet aanroept. Herhaal dit met een geldige optie erbij en controleer dat het model ongeladen blijft. Controleer ook een geldige aanvraag en laden en ontladen zonder ExLlama-import.
 
@@ -60,7 +60,7 @@ Controleer vóór uitrol of Translation Services of LLM Workbench nog `translate
 
 Verwijder de twee ingebouwde Gemma-profielen en het lokale JoyCaption-profiel. Verwijder `app/engine/vllm.py`, `tests/test_engine_vllm.py` en `tests/smoke_vllm_qwen.py`. Behoud de `vllm_*`-opties voor `vllm_serve` en zet relevante tests in `tests/test_vllm_load_override.py` daarop over.
 
-Verwijder `_native_stop_strings`, `_merge_stop_strings` en `_empty_cuda_allocator_cache`. Schrap in `_cleanup_runtime` de resterende opruimcode voor `generator`, `llm`, `cache`, `model`, `tokenizer`, `job_class` en `sampler_class`. Behoud `runtime.close()` voor beheerde subprocessen. Werk `README.md`, `docs/runtime-admin-api.md` en de serviceomschrijving bij.
+Verwijder `_native_stop_strings`, `_merge_stop_strings` en `_empty_cuda_allocator_cache`. Schrap in `_cleanup_runtime` de resterende opruimcode voor `llm` en `tokenizer`. Behoud `runtime.close()` voor beheerde subprocessen. Werk `README.md`, `docs/runtime-admin-api.md` en de serviceomschrijving bij.
 
 **Controle** — test laden, streaming, annuleren, tool calling, reasoning en ontladen via `vllm_serve`. Test beeldinvoer met een synthetische pagina voor MinerU en PaddleOCR. Controleer dat de pool zelf geen lokaal inferentiepakket meer hoeft te importeren.
 
@@ -156,8 +156,8 @@ Vul na goedkeuring van een fase de nieuwe totalen in met de nettoverandering sin
 | --- | ---: | ---: | --- |
 | Uitgangsmeting | 11.063 | 11.889 | [`6fdf6b5`](https://github.com/Bobcat/llm-pool/commit/6fdf6b50027058ba7e8576867817179e1bde577f) |
 | 0 · Nulmeting | 11.063 (0) | 11.889 (0) | [`579b9d0`](https://github.com/Bobcat/llm-pool/commit/579b9d0b9ab88659e32c83cf83f119816a7786ee) |
-| 1 · CT2 | 10.691 (−372) | 11.484 (−405) | [PR #19](https://github.com/Bobcat/llm-pool/pull/19/commits) |
-| 2 · ExLlamaV3 | | | |
+| 1 · CT2 | 10.691 (−372) | 11.484 (−405) | [`1775611`](https://github.com/Bobcat/llm-pool/commit/177561106f4715c8b07ae85834e6a3a8bbb691b2) |
+| 2 · ExLlamaV3 | 10.178 (−513) | 11.114 (−370) | [`b10361d`](https://github.com/Bobcat/llm-pool/commit/b10361d836da76d4c997dd09a08e75a183d5ead2) |
 | 3 · llama_cpp | | | |
 | 4 · vLLM en gedeelde code | | | |
 | 5 · Ingebruikname | | | |
@@ -169,3 +169,9 @@ Vul na goedkeuring van een fase de nieuwe totalen in met de nettoverandering sin
 **Fase 1.** Alle 343 tests slaagden, waaronder 44 API-tests. Negen CT2-tests vervielen en er kwamen drie regressietests bij. Geen enkele test is overgeslagen. Ook met CT2-imports geblokkeerd slaagde de suite zonder importpogingen. De catalogi bevatten nu 29 en 34 profielen. Alle behouden velden van de overige profielen zijn ongewijzigd.
 
 De service kromp 12 regels meer dan de bovengrens van de raming. Naast de adapter (288 regels) verdwenen netto 84 regels uit de overige servicecode, waaronder de verwerking van `beam_size`. De routertests krompen met 103 regels doordat ze de bestaande stub konden gebruiken. Dat verklaart het grootste deel van de extra besparing op testcode.
+
+**Fase 2.** Alle 336 tests slaagden, waaronder 45 API-tests. Acht ExLlamaV3-tests vervielen en er kwam één API-test bij. Geen enkele test is overgeslagen. Ook met CT2 en ExLlamaV3 geblokkeerd slaagde de suite zonder importpogingen. De regressietest reproduceerde de vastgelopen laadstatus op `1775611`. Na de correctie blijft het model na HTTP 400 ongeladen en start de volgende geldige aanvraag precies één runtime.
+
+De basiscatalogus telt nog steeds 29 profielen. In de afgeschermde testkopie van de lokale overrides verviel alleen het EXL3-profiel. De overige 33 profielen behielden hun volgorde en alle resterende instellingen. Pas bij de uitrol in fase 5 dezelfde verwijderingen toe op de dan actuele lokale configuratie.
+
+De service kromp 3 regels meer dan de bovengrens van de raming en de tests 5 regels meer. De opruimcode voor `generator`, `cache`, `model`, `job_class` en `sampler_class` verviel al in fase 2 omdat alleen ExLlamaV3 deze attributen gebruikte.

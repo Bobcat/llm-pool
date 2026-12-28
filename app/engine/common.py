@@ -88,8 +88,6 @@ _GGUF_CACHE_TYPE_ALLOWED_VALUES = (
 )
 _GGUF_FLASH_ATTN_ALLOWED_VALUES = ("on", "off", "auto")
 
-_EXLLAMA_CACHE_BIT_ALLOWED_VALUES = (2, 3, 4, 5, 6, 7, 8)
-
 _VLLM_KV_CACHE_DTYPE_ALLOWED_VALUES = ("auto", "fp8", "fp8_e4m3", "fp8_e5m2", "nvfp4")
 _TRTLLM_KV_CACHE_DTYPE_ALLOWED_VALUES = ("auto", "fp8", "nvfp4")
 _SGLANG_KV_CACHE_DTYPE_ALLOWED_VALUES = (
@@ -129,18 +127,6 @@ _BACKEND_MODEL_DEFINITION_FIELDS = {
         "remote_health_check",
         "remote_max_retries",
         "remote_thinking",
-    ),
-    "exllamav3": (
-        "device",
-        "exllama_cache_size",
-        "exllama_cache_quant",
-        "exllama_gpu_split",
-        "exllama_tensor_parallel",
-        "exllama_tp_backend",
-        "exllama_max_batch_size",
-        "exllama_max_chunk_size",
-        "exllama_max_q_size",
-        "exllama_max_rq_tokens",
     ),
     "llama_cpp": (
         "gguf_n_gpu_layers",
@@ -302,7 +288,6 @@ _GGUF_MULTI_TURN_PROMPT_FORMATS = frozenset(
     }
 )
 _THINKING_CONTROL_PROMPT_FORMATS = {
-    "exllamav3": frozenset({"gemma4_template", "qwen3_template"}),
     "llama_cpp": frozenset({"gemma4_template"}),
     "sglang_serve": frozenset({"gemma4_template"}),
     "trtllm_serve": frozenset({"gemma4_template"}),
@@ -641,39 +626,6 @@ def _load_constraints_for_backend(backend: str) -> dict[str, object]:
                 "default": 0.0,
             },
         }
-    if normalized_backend == "exllamav3":
-        return common_constraints | {
-            "exllama_cache_size": {
-                "kind": "integer",
-                "minimum": 256,
-                "step": 256,
-            },
-            "exllama_max_rq_tokens": {
-                "kind": "integer",
-                "minimum": 1,
-                "step": 1,
-            },
-            "exllama_cache_k_bits": {
-                "kind": "integer_or_null",
-                "minimum": 2,
-                "maximum": 8,
-                "default": None,
-                "null_means": "fp16",
-                "allowed_values": list(_EXLLAMA_CACHE_BIT_ALLOWED_VALUES),
-            },
-            "exllama_cache_v_bits": {
-                "kind": "integer_or_null",
-                "minimum": 2,
-                "maximum": 8,
-                "default": None,
-                "null_means": "fp16",
-                "allowed_values": list(_EXLLAMA_CACHE_BIT_ALLOWED_VALUES),
-            },
-            "exllama_cache_quant": {
-                "kind": "string_or_null",
-                "format": "<bits>|<k_bits>,<v_bits>",
-            },
-        }
     if normalized_backend in {"vllm", "vllm_serve"}:
         return common_constraints | {
             "vllm_max_model_len": {
@@ -852,34 +804,6 @@ def _load_recommendations_for_backend(backend: str) -> dict[str, object]:
                 "notes": [
                     "Service-curated presets for GGUF cache types.",
                     "Prefer symmetric GGUF K/V pairs by default; asymmetric pairs may reduce or disable GPU offload in upstream llama.cpp.",
-                ],
-            }
-        }
-    if normalized_backend == "exllamav3":
-        return {
-            "exllama_cache_bit_pairs": {
-                "kind": "pair_presets",
-                "fields": ["exllama_cache_k_bits", "exllama_cache_v_bits"],
-                "recommended_pairs": [
-                    {
-                        "label": "fp16",
-                        "exllama_cache_k_bits": None,
-                        "exllama_cache_v_bits": None,
-                    },
-                    {
-                        "label": "8/8",
-                        "exllama_cache_k_bits": 8,
-                        "exllama_cache_v_bits": 8,
-                    },
-                    {
-                        "label": "8/4",
-                        "exllama_cache_k_bits": 8,
-                        "exllama_cache_v_bits": 4,
-                    },
-                ],
-                "notes": [
-                    "Service-curated presets for ExLlamaV3 cache bits.",
-                    "These presets are not an exhaustive list of valid ExLlamaV3 K/V bit pairs.",
                 ],
             }
         }

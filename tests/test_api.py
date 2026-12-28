@@ -1895,67 +1895,66 @@ class ApiTests(unittest.TestCase):
             },
         )
 
+    def test_load_model_rejects_unknown_fields_before_dispatch(self) -> None:
+        from app.engine import ModelRouterEngine
+
+        with self._create_client() as client, mock.patch.object(ModelRouterEngine, "load_model") as load:
+            for field, value in (
+                ("exllama_cache_size", 16384),
+                ("exllama_cache_quant", None),
+                ("exllama_cache_k_bits", 8),
+                ("exllama_cache_v_bits", 4),
+                ("exllama_max_rq_tokens", 2048),
+                ("unknown_option", 1),
+            ):
+                for options in ({field: value}, {field: value, "replicas": 1}):
+                    with self.subTest(options=options):
+                        response = client.post("/v1/admin/models/disabled-model/load", json=options)
+                        self.assertEqual(response.status_code, 422, response.text)
+                        error = response.json()["detail"][0]
+                        self.assertEqual(error["loc"], ["body", field])
+                        self.assertEqual(error["type"], "extra_forbidden")
+            load.assert_not_called()
+            models = client.get("/v1/admin/models").json()["models"]
+            disabled = next(model for model in models if model["name"] == "disabled-model")
+            self.assertEqual(disabled["runtime_state"], "unloaded")
+
     def test_load_model_endpoint_reports_invalid_load_request(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            settings_path = Path(tmpdir) / "settings.json"
-            settings_path.write_text(
-                (
-                    "{\n"
-                    '  "engine": {\n'
-                    '    "backend": "llama_cpp",\n'
-                    '    "models": {\n'
-                    '      "gguf-model": {"model_path": "/tmp/test.gguf", "enabled": false, "backend": "llama_cpp"}\n'
-                    "    }\n"
-                    "  }\n"
-                    "}\n"
-                ),
-                encoding="utf-8",
-            )
-            previous = os.environ.get("LLM_POOL_SETTINGS_PATH")
-            os.environ["LLM_POOL_SETTINGS_PATH"] = str(settings_path)
-            try:
-                sys.modules.pop("app.main", None)
-                main = importlib.import_module("app.main")
+        from app.engine import VllmServeEngine
 
-                class FakeEngine:
-                    def admin_models_payload(self) -> dict[str, object]:
-                        return {"models": []}
-
-                    def admin_gpu_memory_payload(self) -> dict[str, object]:
-                        return {"gpus": [], "models": [], "error": None}
-
-                    def load_model(self, model_name: str, load_request=None) -> dict[str, object]:
-                        del model_name, load_request
-                        raise ValueError("unsupported load override for llama_cpp backend: exllama_cache_size")
-
-                    def unload_model(self, model_name: str) -> dict[str, object]:
-                        del model_name
-                        raise AssertionError("unload_model should not be called in this test")
-
-                    def complete(self, request):
-                        del request
-                        raise AssertionError("complete should not be called in this test")
-
-                with mock.patch.object(main, "build_engine", return_value=FakeEngine()):
-                    app = main.create_app(settings_path)
-            finally:
-                if previous is None:
-                    os.environ.pop("LLM_POOL_SETTINGS_PATH", None)
-                else:
-                    os.environ["LLM_POOL_SETTINGS_PATH"] = previous
-
-        client = TestClient(app)
-        response = client.post("/v1/admin/models/gguf-model/load", json={"exllama_cache_size": 16384})
-
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(
-            response.json()["detail"],
-            {
+        model = {"backend": "vllm_serve", "vllm_model": "/tmp/test-model", "enabled": False}
+        settings = json.dumps({"engine": {"models": {"local": model}}})
+        path = "/v1/admin/models/local"
+        runtime = mock.Mock(spec=["close", "context_window"], context_window=4096)
+        with (
+            mock.patch.object(VllmServeEngine, "_build_runtime", return_value=runtime) as build,
+            mock.patch("app.engine.router._query_primary_gpu_used_mib", return_value=None),
+            mock.patch("app.engine.router._empty_cuda_allocator_cache"),
+            self._create_client(settings) as client,
+        ):
+            response = client.post(path + "/load", json={"llama_server_n_ctx": 4096})
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(response.json()["detail"], {
                 "code": "invalid_load_request",
-                "model": "gguf-model",
-                "message": "unsupported load override for llama_cpp backend: exllama_cache_size",
-            },
-        )
+                "model": "local",
+                "message": "unsupported load override for vllm_serve backend: llama_server_n_ctx",
+            })
+            entry = client.get("/v1/admin/models").json()["models"][0]
+            self.assertEqual(entry["runtime_state"], "unloaded")
+            self.assertEqual(entry["load_override"], {})
+            build.assert_not_called()
+
+            retry = client.post(path + "/load")
+            self.assertEqual(retry.status_code, 200, retry.text)
+            self.assertEqual(retry.json()["runtime_state"], "loaded")
+            build.assert_called_once()
+            self.assertEqual(client.post(path + "/unload").json()["runtime_state"], "unloaded")
+            runtime.close.assert_called_once()
+
+            response = client.post(path + "/load", json={"vllm_max_model_len": 8192})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["load_override"], {"vllm_max_model_len": 8192})
+            self.assertEqual(build.call_args.args[1].vllm_max_model_len, 8192)
 
     def test_unload_model_endpoint_unloads_loaded_model(self) -> None:
         client = self._create_client(
