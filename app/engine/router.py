@@ -33,7 +33,6 @@ from .common import SettingsReloadConflictError
 from .common import SettingsReloadValidationError
 from .common import UnknownModelError
 from .scheduler import ExecutorSnapshot
-from .scheduler import ReplicaRegistration
 from .scheduler import RuntimeScheduler
 from .scheduler import ScheduledStream
 
@@ -117,7 +116,6 @@ class ModelRouterEngine:
         self._configured_models = dict(settings.engine.models)
         self._models: dict[str, object] = {}
         self._model_engines: dict[str, object] = {}
-        self._loaded_replica_ids: dict[str, list[str]] = {}
         self._model_states: dict[str, ModelRuntimeState] = {}
         self._scheduler = RuntimeScheduler(settings.engine.fairness)
         self._state_lock = threading.RLock()
@@ -187,11 +185,8 @@ class ModelRouterEngine:
             executor = self._admit_request_locked(request)
             remote = state.resolved_backend == "openai_remote"
             if remote:
-                # All replicas share the same model settings. Estimate outside
-                # the router lock before handing the stream to the scheduler.
-                replica = self._loaded_replica_ids[request.model][0]
-                engine = self._model_engines[replica]
-                runtime = self._models[replica]
+                engine = self._model_engines[request.model]
+                runtime = self._models[request.model]
             state.inflight_requests += 1
         try:
             if remote:
@@ -433,8 +428,7 @@ class ModelRouterEngine:
         model_name: str,
         load_request: AdminLoadRequest | None = None,
     ) -> dict[str, object]:
-        load_override = self._load_override_payload(load_request)
-        requested_replica_count = self._replica_count_from_load_request(load_request)
+        load_override = load_request.model_dump(exclude_unset=True) if load_request is not None else {}
 
         with self._state_lock:
             runtime_settings = self._settings
@@ -445,12 +439,11 @@ class ModelRouterEngine:
             if state.lifecycle == "unloading":
                 raise ModelStateError(model_name, "model_unloading")
             if state.lifecycle in {"loaded", "loading"}:
-                if load_override or requested_replica_count is not None:
+                if load_override:
                     raise ValueError(
-                        "replica count and load overrides can only be applied while the model is unloaded or failed; unload first"
+                        "load overrides can only be applied while the model is unloaded or failed. Unload first"
                     )
                 return self._admin_model_entry_locked(model_name, model_settings)
-            replica_count = self._resolve_replica_count(model_name, model_settings, requested_replica_count)
             resolved_backend = state.resolved_backend
             scoped_model_settings = self._apply_load_override(
                 model_settings,
@@ -461,19 +454,33 @@ class ModelRouterEngine:
             state.last_error = None
             state.load_override = dict(load_override)
         gpu_used_before_mib = _query_primary_gpu_used_mib()
-        replica_ids = self._replica_ids_for_model(model_name, replica_count)
         scoped_settings = replace(
             runtime_settings,
             engine=replace(
                 runtime_settings.engine,
                 backend=resolved_backend,
-                models={replica_id: scoped_model_settings for replica_id in replica_ids},
+                models={model_name: scoped_model_settings},
             ),
         )
 
+        runtime = None
         try:
             backend_engine = self._build_backend_engine(resolved_backend, scoped_settings)
+            runtime = backend_engine._models.get(model_name)
+            if runtime is None:
+                error = getattr(backend_engine, "_load_errors", {}).get(model_name, "model failed to load")
+                raise RuntimeError(f"{model_name}: {error}")
+            gpu_used_after_mib = _query_primary_gpu_used_mib()
+            target = scoped_model_settings.target_inflight
+            self._scheduler.register(
+                model_name=model_name,
+                complete_fn=backend_engine.complete,
+                stream_fn=getattr(backend_engine, "stream", None),
+                configured_target_inflight=target,
+                runtime_capability=self._runtime_capability_for_model(resolved_backend, target),
+            )
         except Exception as exc:
+            self._cleanup_runtime(runtime)
             message = _exception_message(exc)
             with self._state_lock:
                 state = self._model_states[model_name]
@@ -486,62 +493,20 @@ class ModelRouterEngine:
             )
             raise RuntimeError(message) from exc
 
-        loaded_models = getattr(backend_engine, "_models", {})
-        load_errors = getattr(backend_engine, "_load_errors", {})
-        loaded_replicas = {
-            replica_id: loaded_models[replica_id]
-            for replica_id in replica_ids
-            if replica_id in loaded_models
-        }
-        if len(loaded_replicas) != len(replica_ids):
-            for runtime in loaded_replicas.values():
-                self._cleanup_runtime(runtime)
-            missing_replica_ids = [replica_id for replica_id in replica_ids if replica_id not in loaded_replicas]
-            message = self._replica_load_error_message(missing_replica_ids, load_errors)
-            with self._state_lock:
-                state = self._model_states[model_name]
-                state.lifecycle = "failed"
-                state.last_error = message
-            raise RuntimeError(message)
-
-        gpu_used_after_mib = _query_primary_gpu_used_mib()
-        observed_vram_mib: int | None = None
-        if (
-            gpu_used_before_mib is not None
-            and gpu_used_after_mib is not None
-            and gpu_used_after_mib >= gpu_used_before_mib
-        ):
-            delta = gpu_used_after_mib - gpu_used_before_mib
-            if delta > 0:
-                observed_vram_mib = delta
-
         with self._state_lock:
-            existing_engine = self._find_backend_engine_locked(resolved_backend)
-            target_engine = existing_engine or backend_engine
-            if existing_engine is not None:
-                for replica_id, runtime in loaded_replicas.items():
-                    existing_engine._models[replica_id] = runtime
-                if hasattr(existing_engine, "_load_errors"):
-                    for replica_id in replica_ids:
-                        existing_engine._load_errors.pop(replica_id, None)
-            for replica_id, runtime in loaded_replicas.items():
-                self._models[replica_id] = runtime
-                self._model_engines[replica_id] = target_engine
-            self._loaded_replica_ids[model_name] = list(replica_ids)
-            self._register_executor_group(
-                model_name=model_name,
-                backend_engine=target_engine,
-                replica_ids=replica_ids,
-                target_inflight=scoped_model_settings.target_inflight,
-            )
+            self._models[model_name] = runtime
+            self._model_engines[model_name] = backend_engine
             state = self._model_states[model_name]
             state.lifecycle = "loaded"
             state.last_error = None
             state.load_override = dict(load_override)
             state.effective_settings = scoped_model_settings
-            if observed_vram_mib is not None:
-                state.observed_vram_mib = observed_vram_mib
-                state.observed_vram_replicas = replica_count
+            if (
+                gpu_used_before_mib is not None
+                and gpu_used_after_mib is not None
+                and gpu_used_after_mib > gpu_used_before_mib
+            ):
+                state.observed_vram_mib = gpu_used_after_mib - gpu_used_before_mib
             return self._admin_model_entry_locked(model_name, model_settings)
 
     def reload_settings(self, settings: AppSettings) -> dict[str, object]:
@@ -681,21 +646,13 @@ class ModelRouterEngine:
             while state.inflight_requests > 0:
                 self._state_changed.wait()
 
-            replica_ids = list(self._loaded_replica_ids.pop(model_name, []))
-            runtimes = []
-            for replica_id in replica_ids:
-                runtimes.append(self._models.pop(replica_id, None))
-                backend_engine = self._model_engines.pop(replica_id, None)
-                if backend_engine is not None:
-                    backend_engine._models.pop(replica_id, None)
-                    if hasattr(backend_engine, "_load_errors"):
-                        backend_engine._load_errors.pop(replica_id, None)
+            runtime = self._models.pop(model_name, None)
+            self._model_engines.pop(model_name, None)
             executor = self._scheduler.unregister(model_name)
 
         if executor is not None:
             executor.join(timeout=1.0)
-        for runtime in runtimes:
-            self._cleanup_runtime(runtime)
+        self._cleanup_runtime(runtime)
 
         with self._state_lock:
             state = self._model_states[model_name]
@@ -709,12 +666,7 @@ class ModelRouterEngine:
     def _admin_model_entry_locked(self, model_name: str, model_settings: ModelSettings) -> dict[str, object]:
         state = self._model_states[model_name]
         executor_snapshot = self._executor_snapshot_locked(model_name)
-        (
-            vram_estimate_mib,
-            vram_estimate_replica_count,
-            vram_estimate_source,
-        ) = self._vram_estimate_locked(model_name, model_settings)
-        current_replica_count = self._current_replica_count_locked(model_name, model_settings)
+        vram_estimate_mib, vram_estimate_source = self._vram_estimate_locked(model_name, model_settings)
         thinking_modes = _model_thinking_modes(
             state.resolved_backend, model_settings.prompt_format, model_settings.remote_thinking
         )
@@ -726,11 +678,7 @@ class ModelRouterEngine:
                 reasoning_default = model_settings.remote_thinking
         context_limit_tokens = model_settings.context_limit_tokens
         if state.resolved_backend == "vllm_serve":
-            limits = [
-                getattr(self._models[replica_id], "context_window", None)
-                for replica_id in self._loaded_replica_ids.get(model_name, ())
-            ]
-            context_limit_tokens = min(limits) if limits and all(limit is not None for limit in limits) else None
+            context_limit_tokens = getattr(self._models.get(model_name), "context_window", None)
         return {
             "name": model_name,
             "display": model_settings.display,
@@ -739,9 +687,6 @@ class ModelRouterEngine:
             "configured_enabled": state.configured_enabled,
             "runtime_state": state.lifecycle,
             "is_loaded": state.lifecycle == "loaded",
-            "replicas": current_replica_count,
-            "replica_max": model_settings.replica_max,
-            "loaded_replicas": executor_snapshot.loaded_replicas,
             "inflight_requests": state.inflight_requests,
             "queue_depth": executor_snapshot.queue_depth,
             "runtime_inflight": executor_snapshot.runtime_inflight,
@@ -765,10 +710,8 @@ class ModelRouterEngine:
             },
             "last_error": state.last_error,
             "vram_estimate_mib": vram_estimate_mib,
-            "vram_estimate_replica_count": vram_estimate_replica_count,
             "vram_estimate_source": vram_estimate_source,
             "load_constraints": _load_constraints_for_backend(state.resolved_backend),
-            "load_recommendations": {},
             "load_override": dict(state.load_override),
             "capabilities": {
                 "modalities": list(model_settings.modalities),
@@ -804,11 +747,7 @@ class ModelRouterEngine:
     def _admin_gpu_model_entry_locked(self, model_name: str, model_settings: ModelSettings) -> dict[str, object]:
         state = self._model_states[model_name]
         executor_snapshot = self._executor_snapshot_locked(model_name)
-        (
-            vram_estimate_mib,
-            vram_estimate_replica_count,
-            vram_estimate_source,
-        ) = self._vram_estimate_locked(model_name, model_settings)
+        vram_estimate_mib, vram_estimate_source = self._vram_estimate_locked(model_name, model_settings)
         return {
             "name": model_name,
             "runtime_state": state.lifecycle,
@@ -816,7 +755,6 @@ class ModelRouterEngine:
             "configured_target_inflight": executor_snapshot.configured_target_inflight,
             "effective_target_inflight": executor_snapshot.effective_target_inflight,
             "vram_estimate_mib": vram_estimate_mib,
-            "vram_estimate_replica_count": vram_estimate_replica_count,
             "vram_estimate_source": vram_estimate_source,
         }
 
@@ -824,27 +762,15 @@ class ModelRouterEngine:
         self,
         model_name: str,
         model_settings: ModelSettings,
-    ) -> tuple[int | None, int | None, str]:
+    ) -> tuple[int | None, str]:
         state = self._model_states[model_name]
         if state.observed_vram_mib is not None:
-            return (
-                state.observed_vram_mib,
-                state.observed_vram_replicas,
-                "observed_load_delta",
-            )
+            return state.observed_vram_mib, "observed_load_delta"
         if state.artifact_size_mib is None:
             state.artifact_size_mib = _estimate_model_artifact_size_mib(model_settings.model_path)
         if state.artifact_size_mib is not None:
-            return state.artifact_size_mib, 1, "model_artifact_size"
-        return None, None, "unavailable"
-
-    def _find_backend_engine_locked(self, backend: str):
-        for replica_id, engine in self._model_engines.items():
-            public_model_name = self._public_model_from_replica_id(replica_id)
-            state = self._model_states.get(public_model_name)
-            if state is not None and state.resolved_backend == backend:
-                return engine
-        return None
+            return state.artifact_size_mib, "model_artifact_size"
+        return None, "unavailable"
 
     def _executor_snapshot_locked(self, model_name: str) -> ExecutorSnapshot:
         executor = self._scheduler.get(model_name)
@@ -856,66 +782,12 @@ class ModelRouterEngine:
                 configured_target_inflight=configured_target_inflight,
                 effective_target_inflight=min(configured_target_inflight, 1),
                 accepting_new_requests=False,
-                loaded_replicas=0,
             )
         return executor.snapshot()
 
-    def _register_executor_group(
-        self,
-        *,
-        model_name: str,
-        backend_engine: object,
-        replica_ids: list[str],
-        target_inflight: int,
-    ) -> None:
-        self._scheduler.register(
-            model_name=model_name,
-            replicas=[
-                ReplicaRegistration(
-                    replica_id=replica_id,
-                    complete_fn=self._runtime_complete_fn(backend_engine, replica_id),
-                    stream_fn=self._runtime_stream_fn(backend_engine, replica_id),
-                    runtime_capability=self._runtime_capability_for_model(
-                        model_name,
-                        backend_engine,
-                        target_inflight=target_inflight,
-                    ),
-                )
-                for replica_id in replica_ids
-            ],
-            configured_target_inflight=target_inflight,
-        )
-
-    def _runtime_complete_fn(self, backend_engine: object, replica_id: str):
-        def _complete(request: ResponseRequest) -> EngineResult:
-            return backend_engine.complete(self._request_for_replica(request, replica_id))
-
-        return _complete
-
-    def _runtime_stream_fn(self, backend_engine: object, replica_id: str):
-        stream = getattr(backend_engine, "stream", None)
-        if not callable(stream):
-            return None
-
-        def _stream(request: ResponseRequest, emit, cancellation) -> EngineResult:
-            return stream(
-                self._request_for_replica(request, replica_id),
-                emit,
-                cancellation,
-            )
-
-        return _stream
-
-    def _runtime_capability_for_model(
-        self,
-        model_name: str,
-        backend_engine: object,
-        *,
-        target_inflight: int,
-    ) -> int:
-        del backend_engine
-        state = self._model_states[model_name]
-        if state.resolved_backend in {
+    @staticmethod
+    def _runtime_capability_for_model(backend: str, target_inflight: int) -> int:
+        if backend in {
             "anthropic_remote",
             "llama_server",
             "openai_remote",
@@ -949,77 +821,6 @@ class ModelRouterEngine:
         if backend == "":
             raise ValueError("backend cannot be empty")
         return backend
-
-    def _replica_count_from_load_request(self, load_request: AdminLoadRequest | None) -> int | None:
-        if load_request is None:
-            return None
-        fields_set = getattr(load_request, "model_fields_set", None)
-        if fields_set is None:
-            fields_set = getattr(load_request, "__fields_set__", set())
-        if "replicas" not in fields_set:
-            return None
-        return load_request.replicas
-
-    def _resolve_replica_count(
-        self,
-        model_name: str,
-        model_settings: ModelSettings,
-        requested_replica_count: int | None,
-    ) -> int:
-        replica_count = model_settings.replicas if requested_replica_count is None else int(requested_replica_count)
-        if replica_count <= 0:
-            raise ValueError("replica count must be a positive integer")
-        if replica_count > model_settings.replica_max:
-            raise ValueError(
-                f"replica count {replica_count} exceeds replica_max {model_settings.replica_max} for model '{model_name}'"
-            )
-        return replica_count
-
-    def _replica_ids_for_model(self, model_name: str, replica_count: int) -> list[str]:
-        return [f"{model_name}#{index}" for index in range(1, max(1, int(replica_count)) + 1)]
-
-    def _public_model_from_replica_id(self, replica_id: str) -> str:
-        if "#" not in replica_id:
-            return replica_id
-        return replica_id.rsplit("#", 1)[0]
-
-    def _replica_load_error_message(
-        self,
-        missing_replica_ids: list[str],
-        load_errors: dict[str, object],
-    ) -> str:
-        detailed_errors = [
-            f"{replica_id}: {load_errors[replica_id]}"
-            for replica_id in missing_replica_ids
-            if replica_id in load_errors
-        ]
-        if detailed_errors:
-            return "; ".join(str(item) for item in detailed_errors)
-        return "replica group failed to load completely"
-
-    def _current_replica_count_locked(self, model_name: str, model_settings: ModelSettings) -> int:
-        replica_ids = self._loaded_replica_ids.get(model_name, [])
-        if replica_ids:
-            return len(replica_ids)
-        return model_settings.replicas
-
-    def _request_for_replica(self, request: ResponseRequest, replica_id: str) -> ResponseRequest:
-        if hasattr(request, "model_copy"):
-            return request.model_copy(update={"model": replica_id})
-        return request.copy(update={"model": replica_id})
-
-    def _load_override_payload(self, load_request: AdminLoadRequest | None) -> dict[str, object | None]:
-        if load_request is None:
-            return {}
-        fields_set = getattr(load_request, "model_fields_set", None)
-        if fields_set is None:
-            fields_set = getattr(load_request, "__fields_set__", set())
-        payload: dict[str, object | None] = {}
-        for field_name in fields_set:
-            if field_name == "replicas":
-                continue
-            payload[field_name] = getattr(load_request, field_name)
-        return payload
 
     def _apply_load_override(
         self,
@@ -1396,7 +1197,6 @@ class ModelRouterEngine:
             runtimes = list(self._models.values())
             self._models.clear()
             self._model_engines.clear()
-            self._loaded_replica_ids.clear()
             for state in self._model_states.values():
                 if state.lifecycle in {"loaded", "loading", "unloading"}:
                     state.lifecycle = "unloaded"

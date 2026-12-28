@@ -163,6 +163,9 @@ class ApiTests(unittest.TestCase):
             def __init__(self, scoped_settings):
                 self._models = {name: object() for name in scoped_settings.engine.models}
 
+            def complete(self, request):
+                raise AssertionError("Expected a streaming request")
+
             def stream(self, request, emit, cancellation):
                 dispatched.append(request)
                 return EngineResult(
@@ -432,7 +435,6 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(payload["metadata"], {})
 
     def test_provider_metadata_reaches_json_and_stream_responses(self) -> None:
-        client = self._create_client()
         from app.engine.stub import StubEngine
         from app.schemas import EngineResult
 
@@ -441,7 +443,7 @@ class ApiTests(unittest.TestCase):
             reasoning_text="Check first.",
             metadata={"upstream_response": {"id": "provider-1", "model": "kimi-k2.6"}},
         )
-        with mock.patch.object(StubEngine, "complete", return_value=result):
+        with mock.patch.object(StubEngine, "complete", return_value=result), self._create_client() as client:
             response = client.post(
                 "/v1/responses",
                 json={"model": "test-model", "input": "Hello"},
@@ -1026,14 +1028,12 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(payload["models"]), 2)
 
         enabled_model = payload["models"][0]
+        disabled_model = payload["models"][1]
         self.assertEqual(enabled_model["name"], "test-model")
         self.assertEqual(enabled_model["resolved_backend"], "stub")
         self.assertTrue(enabled_model["configured_enabled"])
         self.assertEqual(enabled_model["runtime_state"], "loaded")
         self.assertTrue(enabled_model["is_loaded"])
-        self.assertEqual(enabled_model["replicas"], 1)
-        self.assertEqual(enabled_model["replica_max"], 1)
-        self.assertEqual(enabled_model["loaded_replicas"], 1)
         self.assertEqual(enabled_model["inflight_requests"], 0)
         self.assertEqual(enabled_model["queue_depth"], 0)
         self.assertEqual(enabled_model["runtime_inflight"], 0)
@@ -1048,24 +1048,23 @@ class ApiTests(unittest.TestCase):
             },
         )
         self.assertIsNone(enabled_model["last_error"])
+        for entry in (enabled_model, disabled_model):
+            for field in ("replicas", "replica_max", "loaded_replicas", "load_recommendations", "vram_estimate_replica_count"):
+                self.assertNotIn(field, entry)
+                self.assertNotIn(field, entry["definition"])
         self.assertIn("vram_estimate_mib", enabled_model)
         self.assertIn("vram_estimate_source", enabled_model)
         self.assertEqual(enabled_model["load_constraints"], {})
-        self.assertEqual(enabled_model["load_recommendations"], {})
         self.assertEqual(enabled_model["definition"]["model_path"], "/tmp/test-model")
         self.assertTrue(enabled_model["definition"]["enabled"])
         self.assertNotIn("exllama_cache_size", enabled_model["definition"])
         self.assertNotIn("llama_server_n_ctx", enabled_model["definition"])
 
-        disabled_model = payload["models"][1]
         self.assertEqual(disabled_model["name"], "disabled-model")
         self.assertEqual(disabled_model["resolved_backend"], "stub")
         self.assertFalse(disabled_model["configured_enabled"])
         self.assertEqual(disabled_model["runtime_state"], "unloaded")
         self.assertFalse(disabled_model["is_loaded"])
-        self.assertEqual(disabled_model["replicas"], 1)
-        self.assertEqual(disabled_model["replica_max"], 1)
-        self.assertEqual(disabled_model["loaded_replicas"], 0)
         self.assertEqual(disabled_model["inflight_requests"], 0)
         self.assertEqual(disabled_model["queue_depth"], 0)
         self.assertEqual(disabled_model["runtime_inflight"], 0)
@@ -1083,7 +1082,6 @@ class ApiTests(unittest.TestCase):
         self.assertIn("vram_estimate_mib", disabled_model)
         self.assertIn("vram_estimate_source", disabled_model)
         self.assertEqual(disabled_model["load_constraints"], {})
-        self.assertEqual(disabled_model["load_recommendations"], {})
         self.assertEqual(disabled_model["definition"]["model_path"], "/tmp/disabled-model")
         self.assertFalse(disabled_model["definition"]["enabled"])
         self.assertNotIn("exllama_cache_size", disabled_model["definition"])
@@ -1618,38 +1616,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(payload["gpus"][0]["used_over_total"], "1234MiB / 24000MiB")
         self.assertEqual(payload["models"][0]["name"], "test-model")
         self.assertEqual(payload["models"][0]["vram_estimate_source"], "model_artifact_size")
+        self.assertNotIn("vram_estimate_replica_count", payload["models"][0])
         self.assertIsNone(payload["error"])
-
-    def test_admin_models_endpoint_reports_replica_configuration(self) -> None:
-        client = self._create_client(
-            (
-                "{\n"
-                '  "engine": {\n'
-                '    "backend": "stub",\n'
-                '    "models": {\n'
-                '      "replica-model": {\n'
-                '        "model_path": "/tmp/replica-model",\n'
-                '        "enabled": true,\n'
-                '        "replicas": 3,\n'
-                '        "replica_max": 4\n'
-                "      }\n"
-                "    }\n"
-                "  }\n"
-                "}\n"
-            )
-        )
-
-        response = client.get("/v1/models")
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"models": ["replica-model"]})
-
-        admin_response = client.get("/v1/admin/models")
-        self.assertEqual(admin_response.status_code, 200)
-        model = admin_response.json()["models"][0]
-        self.assertEqual(model["name"], "replica-model")
-        self.assertEqual(model["replicas"], 3)
-        self.assertEqual(model["replica_max"], 4)
-        self.assertEqual(model["loaded_replicas"], 3)
 
     def test_load_model_endpoint_loads_disabled_model_live(self) -> None:
         client = self._create_client()
@@ -1668,26 +1636,24 @@ class ApiTests(unittest.TestCase):
     def test_load_model_endpoint_forwards_optional_load_overrides(self) -> None:
         from app.engine import LlamaServerEngine
 
-        model = {"backend": "llama_server", "model_path": "/tmp/test.gguf", "enabled": False, "replica_max": 2}
+        model = {"backend": "llama_server", "model_path": "/tmp/test.gguf", "enabled": False}
         settings = json.dumps({"engine": {"models": {"local": model}}})
         overrides = {"target_inflight": 4, "llama_server_n_ctx": 32768}
-        runtimes = [mock.Mock(spec=["close"]), mock.Mock(spec=["close"])]
+        runtime = mock.Mock(spec=["close"])
         with (
-            mock.patch.object(LlamaServerEngine, "_build_runtime", side_effect=runtimes) as build,
+            mock.patch.object(LlamaServerEngine, "_build_runtime", return_value=runtime) as build,
             mock.patch("app.engine.router._query_primary_gpu_used_mib", return_value=None),
             self._create_client(settings) as client,
         ):
-            response = client.post("/v1/admin/models/local/load", json={"replicas": 2, **overrides})
+            response = client.post("/v1/admin/models/local/load", json=overrides)
             self.assertEqual(response.status_code, 200, response.text)
-            self.assertEqual(response.json()["loaded_replicas"], 2)
             self.assertEqual(response.json()["load_override"], overrides)
-            self.assertEqual([call.args[0] for call in build.call_args_list], ["local#1", "local#2"])
-            for call in build.call_args_list:
-                self.assertEqual(call.args[1].target_inflight, 4)
-                self.assertEqual(call.args[1].llama_server_n_ctx, 32768)
+            build.assert_called_once()
+            self.assertEqual(build.call_args.args[0], "local")
+            self.assertEqual(build.call_args.args[1].target_inflight, 4)
+            self.assertEqual(build.call_args.args[1].llama_server_n_ctx, 32768)
             self.assertEqual(client.post("/v1/admin/models/local/unload").status_code, 200)
-            for runtime in runtimes:
-                runtime.close.assert_called_once()
+            runtime.close.assert_called_once()
 
     def test_load_model_endpoint_rejects_unknown_model(self) -> None:
         client = self._create_client()
@@ -1770,9 +1736,12 @@ class ApiTests(unittest.TestCase):
                 ("gguf_flash_attn", "auto"),
                 ("gguf_type_k", "q8_0"),
                 ("gguf_type_v", None),
+                ("replicas", 1),
+                ("replicas", 2),
+                ("replicas", None),
                 ("unknown_option", 1),
             ):
-                for options in ({field: value}, {field: value, "replicas": 1}):
+                for options in ({field: value}, {field: value, "target_inflight": 1}):
                     with self.subTest(options=options):
                         response = client.post("/v1/admin/models/disabled-model/load", json=options)
                         self.assertEqual(response.status_code, 422, response.text)

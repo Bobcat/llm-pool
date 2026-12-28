@@ -55,7 +55,7 @@ The public llm-pool SSE route remains available, but this adapter does not consu
 | `trtllm_serve_tool_parser` | Adds TensorRT-LLM's `--tool_parser`. This does not add tool-calling fields to llm-pool's public request schema. |
 | `trtllm_serve_extra_args` | Additional `trtllm-serve serve` CLI arguments. |
 
-The five fields marked load-overridable can be changed for one load without editing settings. The target model, executable, library paths, environment, base YAML, parsers, timeouts, and extra CLI arguments stay in the model definition. The common `replicas` and `target_inflight` overrides are also available. `target_inflight` controls llm-pool scheduler concurrency and maps to TensorRT-LLM `max_batch_size`.
+The five fields marked load-overridable can be changed for one load without editing settings. The target model, executable, library paths, environment, base YAML, parsers, timeouts, and extra CLI arguments stay in the model definition. The `target_inflight` override controls llm-pool scheduler concurrency and maps to TensorRT-LLM `max_batch_size`.
 
 ## TensorRT-LLM YAML
 

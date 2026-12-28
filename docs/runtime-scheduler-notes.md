@@ -16,7 +16,7 @@ Current reality note:
   errors before enqueue
 - the runtime admin API already uses the scheduler boundary for load/unload semantics
 - `llama_server`, `trtllm_serve`, `sglang_serve`, and `vllm_serve` now run through the same scheduler path, while their native subprocess lifecycles remain backend-owned
-- the scheduler uses the configured `target_inflight` per managed server replica
+- the scheduler uses the configured `target_inflight` per managed server
 - managed local servers map `target_inflight` to their requested native concurrency limit
 - this note now describes the broader scheduler design space beyond that first implemented cut
 
@@ -41,9 +41,9 @@ The key design goal is to keep those policy decisions outside backend-specific c
 
 ## Current Behavior
 
-The implemented scheduler sits in front of every engine. Each public model owns
-one executor, one fairness queue with per-key FIFO buckets, and one shared
-fairness history across its replicas. The fuller backend-native adapter design
+The implemented scheduler sits in front of every engine. Each loaded model has
+one runtime and one executor. The executor tracks fairness and maintains a
+FIFO queue for each client key. The fuller backend-native adapter design
 below remains future-facing.
 
 ### CT2
@@ -389,7 +389,3 @@ For now the main architectural idea is:
 - external queue and scheduler are still useful
 - ExLlamaV3 should use one loaded model with multiple in-flight jobs, not multiple reloaded runtimes
 - the scheduler should talk to a small runtime adapter interface, not to backend internals
-Public-model replica routing is described separately in
-`model-replica-routing-notes.md`. Scheduling and fairness operate at the public
-model executor boundary; replica selection happens after the scheduler chooses
-a job.

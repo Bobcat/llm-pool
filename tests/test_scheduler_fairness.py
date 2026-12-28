@@ -5,6 +5,7 @@ from concurrent.futures import Future
 import threading
 import time
 import unittest
+from unittest import mock
 
 from app.config import FairnessSettings
 from app.engine.common import RequestAdmissionError
@@ -12,7 +13,6 @@ from app.engine.scheduler import _FairPendingQueue
 from app.engine.scheduler import CancellationToken
 from app.engine.scheduler import EngineStreamEvent
 from app.engine.scheduler import LoadedModelExecutor
-from app.engine.scheduler import ReplicaRegistration
 from app.schemas import EngineResult
 from app.schemas import ResponseMetrics
 from app.schemas import ResponseRequest
@@ -264,14 +264,9 @@ class LoadedModelExecutorFairnessTests(unittest.TestCase):
 
         executor = LoadedModelExecutor(
             model_name="test-model",
-            replicas=[
-                ReplicaRegistration(
-                    replica_id="test-model#1",
-                    complete_fn=lambda request: EngineResult(text=str(request.input)),
-                    stream_fn=stream,
-                    runtime_capability=1,
-                )
-            ],
+            complete_fn=lambda request: EngineResult(text=str(request.input)),
+            stream_fn=stream,
+            runtime_capability=1,
             configured_target_inflight=1,
             fairness_settings=FairnessSettings(),
         )
@@ -311,14 +306,9 @@ class LoadedModelExecutorFairnessTests(unittest.TestCase):
 
         executor = LoadedModelExecutor(
             model_name="test-model",
-            replicas=[
-                ReplicaRegistration(
-                    replica_id="test-model#1",
-                    complete_fn=lambda request: EngineResult(text=str(request.input)),
-                    stream_fn=stream,
-                    runtime_capability=1,
-                )
-            ],
+            complete_fn=lambda request: EngineResult(text=str(request.input)),
+            stream_fn=stream,
+            runtime_capability=1,
             configured_target_inflight=1,
             fairness_settings=FairnessSettings(),
         )
@@ -361,6 +351,29 @@ class LoadedModelExecutorFairnessTests(unittest.TestCase):
             executor.begin_shutdown()
             executor.join(timeout=1.0)
 
+    def test_worker_start_failure_frees_the_slot_without_charging_the_client(self) -> None:
+        executor = LoadedModelExecutor(
+            model_name="test-model",
+            complete_fn=lambda request: EngineResult(text="ok"),
+            configured_target_inflight=1,
+            fairness_settings=FairnessSettings(),
+        )
+        executor.start()
+        request = ResponseRequest(model="test-model", input="hello", fairness_key="pdf")
+        try:
+            with mock.patch.object(threading.Thread, "start", side_effect=RuntimeError("cannot start worker")):
+                with self.assertRaisesRegex(RuntimeError, "cannot start worker"):
+                    executor.enqueue(request).result(timeout=1.0)
+
+            snapshot = executor.snapshot()
+            self.assertEqual(snapshot.runtime_inflight, 0)
+            self.assertEqual(snapshot.fairness_keys, ())
+            self.assertEqual(executor._pending_queue.score("pdf", now=time.perf_counter()), 0)
+            self.assertEqual(executor.enqueue(request).result(timeout=1.0).text, "ok")
+        finally:
+            executor.begin_shutdown()
+            executor.join(timeout=1.0)
+
     def test_backend_failure_is_charged_and_releases_the_slot(self) -> None:
         def fail(request: ResponseRequest) -> EngineResult:
             del request
@@ -369,13 +382,8 @@ class LoadedModelExecutorFairnessTests(unittest.TestCase):
 
         executor = LoadedModelExecutor(
             model_name="test-model",
-            replicas=[
-                ReplicaRegistration(
-                    replica_id="test-model#1",
-                    complete_fn=fail,
-                    runtime_capability=1,
-                )
-            ],
+            complete_fn=fail,
+            runtime_capability=1,
             configured_target_inflight=1,
             fairness_settings=FairnessSettings(),
         )
@@ -408,13 +416,8 @@ class LoadedModelExecutorFairnessTests(unittest.TestCase):
 
         executor = LoadedModelExecutor(
             model_name="test-model",
-            replicas=[
-                ReplicaRegistration(
-                    replica_id="test-model#1",
-                    complete_fn=complete,
-                    runtime_capability=1,
-                )
-            ],
+            complete_fn=complete,
+            runtime_capability=1,
             configured_target_inflight=1,
             fairness_settings=FairnessSettings(max_pending_per_key=1),
         )
@@ -459,13 +462,8 @@ class LoadedModelExecutorFairnessTests(unittest.TestCase):
 
         executor = LoadedModelExecutor(
             model_name="test-model",
-            replicas=[
-                ReplicaRegistration(
-                    replica_id="test-model#1",
-                    complete_fn=complete,
-                    runtime_capability=4,
-                )
-            ],
+            complete_fn=complete,
+            runtime_capability=4,
             configured_target_inflight=4,
             fairness_settings=FairnessSettings(soft_max_inflight_per_key=1),
         )
@@ -502,58 +500,6 @@ class LoadedModelExecutorFairnessTests(unittest.TestCase):
             release.set()
             for future in futures:
                 future.result(timeout=1.0)
-        finally:
-            release.set()
-            executor.begin_shutdown()
-            executor.join(timeout=1.0)
-
-    def test_two_replicas_share_one_fairness_queue(self) -> None:
-        release = threading.Event()
-        entered: list[tuple[str, str | None]] = []
-        entered_lock = threading.Lock()
-        two_entered = threading.Event()
-
-        def complete_for(replica_id: str):
-            def complete(request: ResponseRequest) -> EngineResult:
-                with entered_lock:
-                    entered.append((replica_id, request.fairness_key))
-                    if len(entered) == 2:
-                        two_entered.set()
-                release.wait(timeout=1.0)
-                return EngineResult(text=replica_id)
-
-            return complete
-
-        executor = LoadedModelExecutor(
-            model_name="test-model",
-            replicas=[
-                ReplicaRegistration(
-                    replica_id=replica_id,
-                    complete_fn=complete_for(replica_id),
-                    runtime_capability=1,
-                )
-                for replica_id in ("test-model#1", "test-model#2")
-            ],
-            configured_target_inflight=1,
-            fairness_settings=FairnessSettings(soft_max_inflight_per_key=1),
-        )
-        first = executor.enqueue(
-            ResponseRequest(model="test-model", input="a", fairness_key="a")
-        )
-        second = executor.enqueue(
-            ResponseRequest(model="test-model", input="b", fairness_key="b")
-        )
-        executor.start()
-        try:
-            self.assertTrue(two_entered.wait(timeout=1.0))
-            with entered_lock:
-                started = list(entered)
-            self.assertEqual({replica_id for replica_id, _ in started}, {"test-model#1", "test-model#2"})
-            self.assertEqual({key for _, key in started}, {"a", "b"})
-
-            release.set()
-            first.result(timeout=1.0)
-            second.result(timeout=1.0)
         finally:
             release.set()
             executor.begin_shutdown()

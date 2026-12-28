@@ -16,7 +16,7 @@ It controls live runtime state only:
 Managed backend behavior:
 
 - this admin API is implemented and is the live control plane used by the workbench
-- `replicas` is a common runtime-only load override; `target_inflight` is available for `llama_server`, `openai_remote`, `vllm_serve`, `trtllm_serve`, and `sglang_serve`; backend-specific overrides are implemented for `vllm_serve`, `trtllm_serve`, `sglang_serve`, and `llama_server`
+- Each loaded model has one runtime. `llama_server`, `vllm_serve`, `trtllm_serve`, `sglang_serve`, `openai_remote` and `anthropic_remote` accept a temporary `target_inflight` override.
 - `llama_server` load/unload starts and stops a managed native `llama-server` subprocess; binary path, model path, library path, `mmproj`, draft model path, host, port, and extra native args stay in model config
 - `vllm_serve` load/unload starts and stops a managed local `vllm serve` subprocess; binary path, target model id/path, library path, environment, host, port, API key, and extra CLI args stay in model config
 - `trtllm_serve` load/unload starts and stops a managed local `trtllm-serve` process group; binary path, target model id/path, library path, environment, host, port, TensorRT-LLM config, parser names, and extra CLI args stay in model config
@@ -312,7 +312,7 @@ reaching a chat model without translation instructions.
 Returns all known models from merged config together with their live runtime state.
 
 `context_limit_tokens` reports the configured remote budget or the effective
-limit reported by loaded vLLM Serve replicas. The field is unset when the
+limit reported by the running vLLM server. The field is unset when the
 limit is unknown.
 
 This endpoint is the main UI source of truth.
@@ -328,9 +328,6 @@ Selected fields for a managed GGUF model before loading.
       "configured_enabled": false,
       "runtime_state": "unloaded",
       "is_loaded": false,
-      "replicas": 1,
-      "replica_max": 1,
-      "loaded_replicas": 0,
       "configured_target_inflight": 1,
       "effective_target_inflight": 1,
       "load_constraints": {
@@ -340,7 +337,6 @@ Selected fields for a managed GGUF model before loading.
           "step": 1
         }
       },
-      "load_recommendations": {},
       "capabilities": {
         "modalities": [
           "text",
@@ -366,17 +362,13 @@ Notes:
 
 - `configured_enabled` reports what the merged config says
 - `runtime_state` reports the live process state
-- `replicas` reports the current effective replica count for the admin row
-- `definition.replicas` reports the configured default replica count
-- `loaded_replicas` reports how many replicas of the public model are currently loaded
 - `queue_depth` is the public-model queue depth inside the scheduler
-- `runtime_inflight` is aggregate inflight work across loaded replicas of the public model
-- `configured_target_inflight` is the configured per-replica inflight target
-- `effective_target_inflight` is the per-replica scheduler target after capability clamping; `llama_server`, `openai_remote`, `trtllm_serve`, `sglang_serve`, and `vllm_serve` may use a configured value above 1, while other backends are clamped to 1
+- `runtime_inflight` counts requests currently running on the model
+- `configured_target_inflight` is the requested concurrency limit for the model
+- `effective_target_inflight` is the limit the scheduler enforces. It is always 1 for backends that handle one request at a time
 - `fairness.keys` reports bounded per-key pending work, active work, configured weight, normalized score, and queue-limit rejection counts; a `null` key is the anonymous bucket
 - `fairness.rejected_per_key_limit` and `fairness.rejected_executor_limit` are aggregate counters for the current loaded executor and reset on unload
 - `vram_estimate_mib` is an approximate per-model VRAM estimate
-- `vram_estimate_replica_count` is the replica count that the VRAM estimate was measured or derived for
 - `vram_estimate_source` is either `observed_load_delta`, `model_artifact_size`, or `unavailable`
 - `capabilities.modalities` lists the accepted input modalities: `text`, `image`, and `audio`; a model may advertise any configured combination, with `text` added by default
 - `capabilities.file_inputs` reports whether the model accepts `file` content items; this is currently limited to `openai_remote` models with `remote_file_mode` configured
@@ -391,7 +383,6 @@ Notes:
 - `capabilities.thinking_token_budget` is `null` when unsupported, otherwise it contains the inclusive `{ "minimum", "maximum" }` range; a request must still leave at least one output token after the budget
 - `capabilities.response_formats` is `["text", "json_schema"]` for `vllm_serve`; `trtllm_serve`, `sglang_serve`, and other backends report `["text"]`
 - `load_constraints` describes backend-specific live-load fields for UI controls
-- `load_recommendations` is an empty object for every current backend
 - `load_override` reports the runtime-only override currently active on a loaded model
 - `definition` contains common model fields plus only the fields relevant to the resolved backend
 
@@ -690,7 +681,6 @@ Example response:
       "configured_target_inflight": 1,
       "effective_target_inflight": 1,
       "vram_estimate_mib": 12500,
-      "vram_estimate_replica_count": 3,
       "vram_estimate_source": "model_artifact_size"
     },
     {
@@ -700,7 +690,6 @@ Example response:
       "configured_target_inflight": 1,
       "effective_target_inflight": 1,
       "vram_estimate_mib": 16800,
-      "vram_estimate_replica_count": 1,
       "vram_estimate_source": "model_artifact_size"
     }
   ],
@@ -712,7 +701,6 @@ Notes:
 
 - `used_over_total` matches the compact view you typically read from `nvidia-smi`
 - `vram_estimate_mib` for unloaded models is still an estimate, not a reservation
-- `vram_estimate_replica_count` tells the caller how many replicas that estimate corresponds to
 - if `nvidia-smi` is unavailable, `gpus` can be empty and `error` will explain why
 
 ### `POST /v1/admin/settings/reload`
@@ -755,14 +743,12 @@ Rules:
 - transition `unloaded -> loading -> loaded`
 - transition `failed -> loading -> loaded`
 - if the runtime fails to start, transition to `failed` and retain `last_error`
-- an optional request body may provide `replicas` for this load, but only while the model is `unloaded` or `failed`
-- `llama_server`, `openai_remote`, `vllm_serve`, `trtllm_serve`, and `sglang_serve` also accept `target_inflight`
+- `llama_server`, `vllm_serve`, `trtllm_serve`, `sglang_serve`, `openai_remote` and `anthropic_remote` accept `target_inflight`
 - an optional request body may provide temporary backend-specific load overrides for this one live load
 
 Supported load override fields:
 
-- public model: `replicas`
-- supported concurrent server backends: `target_inflight`
+- managed servers and remote providers: `target_inflight`
 - vLLM Serve: `vllm_max_model_len`, `vllm_kv_cache_dtype`, `vllm_kv_cache_memory_bytes`, `vllm_max_pixels`, `vllm_speculative_method`, `vllm_speculative_model`, `vllm_speculative_moe_backend`, `vllm_speculative_attention_backend`, `vllm_num_speculative_tokens`
 - TensorRT-LLM Serve: `trtllm_max_seq_len`, `trtllm_kv_cache_memory_bytes`, `trtllm_max_num_tokens`, `trtllm_enable_chunked_prefill`, `trtllm_kv_cache_dtype`
 - SGLang Serve: `sglang_context_length`, `sglang_mem_fraction_static`, `sglang_max_total_tokens`, `sglang_chunked_prefill_size`, `sglang_kv_cache_dtype`, `sglang_speculative_algorithm`, `sglang_speculative_draft_model`, `sglang_speculative_num_steps`, `sglang_speculative_num_draft_tokens`, `sglang_speculative_eagle_topk`
@@ -772,7 +758,6 @@ Example load bodies:
 
 ```json
 {
-  "replicas": 3,
   "target_inflight": 4
 }
 ```
@@ -887,7 +872,6 @@ These overrides are runtime-only:
 - they do not modify `settings.json`
 - they do not modify `local.json`
 - they are returned separately from the configured definition in admin responses
-- `replicas` in the load request does not modify `definition.replicas`; it only selects the replica count for that one live load
 - `target_inflight` in the load request does not modify `definition.target_inflight`; it sets scheduler and managed-server concurrency for that one live load
 
 Selected fields after loading with `{"llama_server_n_ctx": 8192}`. The configured context stays at 4096.
@@ -899,9 +883,6 @@ Selected fields after loading with `{"llama_server_n_ctx": 8192}`. The configure
   "configured_enabled": false,
   "runtime_state": "loaded",
   "is_loaded": true,
-  "replicas": 1,
-  "replica_max": 1,
-  "loaded_replicas": 1,
   "configured_target_inflight": 1,
   "effective_target_inflight": 1,
   "load_override": {
@@ -919,8 +900,7 @@ Notes:
 
 - loading is allowed for configured models even when `configured_enabled` is `false`
 - after a successful load, `vram_estimate_source` may switch to `observed_load_delta` if a GPU delta could be measured during load
-- when `replicas` is provided, the model load is aggregate and all-or-nothing for that selected replica count
-- `replicas` and load overrides may only be changed while the model is `unloaded` or `failed`
+- Load overrides may only be changed while the model is `unloaded` or `failed`
 
 #### Load validation
 
@@ -945,7 +925,7 @@ Rules:
 - `200` if already `failed`
 - `200` if already `unloading`
 - transition `loaded -> unloading -> unloaded`
-- unload stops all loaded replicas of the public model
+- unload stops the model's runtime
 - new inference requests are rejected once `unloading` starts
 - in-flight requests are allowed to finish before resources are released
 
@@ -958,9 +938,6 @@ Selected fields after unloading the same model. The context override has expired
   "configured_enabled": false,
   "runtime_state": "unloaded",
   "is_loaded": false,
-  "replicas": 1,
-  "replica_max": 1,
-  "loaded_replicas": 0,
   "configured_target_inflight": 1,
   "effective_target_inflight": 1,
   "load_override": {},

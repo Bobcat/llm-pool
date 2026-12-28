@@ -23,7 +23,7 @@ Implemented on 2026-05-16:
 - config-only load validation, including required remote fields and API key environment variable presence
 - non-streaming OpenAI-compatible Chat Completions adapter
 - request-level `allow_remote` admission before scheduler enqueue
-- scheduler registration through the existing public-model and replica path
+- scheduler registration for each loaded public model
 - remote runtime capability follows configured `target_inflight`
 - optional `remote_thinking` request extension for providers/models that expose an OpenAI-compatible `thinking` field
 
@@ -50,7 +50,7 @@ The goal is to add a backend that:
 - uses an API key instead of local model weights
 - routes to an upstream OpenAI-compatible model API
 - keeps the existing public `llm-pool` model contract
-- keeps the existing scheduler, queue, replica, admin, and metrics shape as much as possible
+- keeps the existing scheduler, queue, admin, and metrics shape as much as possible
 
 The important idea is:
 
@@ -218,37 +218,13 @@ This matches the existing scheduler rule:
 - queued work is cancelled
 - runtime-submitted work is drained
 
-## Replicas
-
-Remote public models should keep the existing replica semantics.
-
-For a local backend, a replica usually means another loaded runtime instance.
-
-For a remote backend, a replica means another identical route handle with the same:
-
-- upstream base URL
-- upstream model id
-- credential source
-- timeout and cost policy
-
-The scheduler can still dispatch across replicas using the existing least-inflight plus round-robin policy.
-
-Remote replicas do not duplicate local VRAM use, but they may increase:
-
-- upstream concurrency
-- provider rate-limit pressure
-- spend rate
-
-Therefore, remote replica count and `target_inflight` should be treated as cost and rate-limit knobs, not just throughput knobs.
-
 ## Scheduler Boundary
 
-The scheduler should not learn provider details.
+The scheduler limits concurrent calls to each remote model with `target_inflight`. Choose a limit that fits the provider’s rate limits and your budget.
 
 It should continue to see:
 
 - a loaded public model executor
-- one or more replica registrations
 - a `complete_fn`
 - a runtime capability
 
@@ -280,7 +256,7 @@ Suggested V1 flow:
    - reserve budget in the local ledger
    - reject before enqueue if the request exceeds policy
 5. The existing scheduler enqueues the request.
-6. The selected remote replica calls the upstream API.
+6. The remote adapter calls the upstream API.
 7. The remote backend extracts text, usage, and provider timing if available.
 8. The pool settles or releases the cost reservation.
 9. The response returns through the existing response envelope.
@@ -592,7 +568,7 @@ Suggested phased implementation:
 1. Add remote config fields and parse them into `ModelSettings`.
 2. Add an `OpenAIRemoteEngine` that can load configured remote routes.
 3. Implement the `chat_completions` request/response adapter.
-4. Register remote replicas through the existing scheduler path.
+4. Register the remote model through the existing scheduler path.
 5. Implement non-streaming upstream completion with timeout and retries defaulting to `0`.
 6. Add request-level remote admission policy before enqueue.
 7. Map upstream usage into existing metrics where possible.
@@ -619,4 +595,4 @@ The key constraints are:
 - make local cost admission explicit before requests leave the machine
 - start with an append-only JSONL ledger before reaching for a database
 
-That gives `llm-pool` a way to use larger frontier models without abandoning its current scheduler, admin, replica, and response contracts.
+That gives `llm-pool` a way to use larger frontier models without abandoning its current scheduler, admin, and response contracts.

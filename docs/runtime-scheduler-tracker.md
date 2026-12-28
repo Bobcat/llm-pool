@@ -8,11 +8,11 @@ This tracker is where we record implementation scope, accepted MVP cuts, work ph
 Current reality note:
 
 - the first in-process scheduler/executor layer is implemented
-- public-model replica routing is implemented at aggregate admin/API level
+- each loaded public model has one runtime and one executor
 - per-model weighted client fairness is implemented with per-key FIFO buckets,
   measured slot-time, and a work-conserving soft inflight cap
 - per-key and per-executor pending limits provide bounded backpressure
-- managed servers and remote providers use the configured `target_inflight` per replica
+- managed servers and remote providers use the configured `target_inflight` per model
 - `llama_server`, `trtllm_serve`, `sglang_serve`, and `vllm_serve` use the same scheduler/executor path; their native subprocess lifecycles are backend-owned, not the general runtime-subprocess design from `runtime-subprocess-notes.md`
 - each managed local server maps `target_inflight` to its requested native concurrency limit
 
@@ -99,13 +99,13 @@ not:
 
 In the current in-process implementation, a model executor is a parent-side object that owns:
 
-- one or more identical loaded runtime replicas
+- one loaded runtime
 - one pending fairness queue with per-key FIFO buckets
 - one driver loop
 - one configured scheduler capacity
 - one effective scheduler capacity
 
-The executor holds an adapter for each replica. Local inference runs in
+The executor calls the model’s adapter directly. Local inference runs in
 a managed server process. Remote adapters call a provider over HTTP.
 
 ## Concrete MVP Design
@@ -257,7 +257,6 @@ Definition of done:
 Status: `in_progress`
 
 - whether a future backend-native streaming path should replace the current SSE behavior for `stream: true`
-- whether replica routing should later move from least-inflight to normalized occupancy when replicas can expose different effective capacities
 
 Questions now considered resolved for MVP:
 
@@ -331,3 +330,22 @@ Status: `done`
 - replica completion reports slot-time to the shared public-model fairness
   queue
 - unload drains all pending key buckets and lets active work finish
+
+### 2026-12-28 · One runtime per loaded model
+
+Each loaded model has one executor. It passes the original request to the
+backend under the public model name. `target_inflight` limits concurrent
+requests on that runtime. Client fairness, queue limits and cancellation
+still apply to the model as a whole.
+
+The counts compare `4e4d0df` with the implementation in this worktree.
+They follow the [in-process removal counting rules](in-process-backend-removal-plan.md#loc-per-fase).
+Count tracked Python lines in LLM Pool, excluding blank lines, comment-only
+lines, generated code and third-party code. The client repositories are
+outside this measurement.
+
+| Python code | Before | After | Change |
+| --- | ---: | ---: | ---: |
+| Service (`app/`) | 8,688 | 8,314 | −374 (4.3%) |
+| Tests (`tests/`) | 9,617 | 9,435 | −182 (1.9%) |
+| Total | 18,305 | 17,749 | −556 (3.0%) |

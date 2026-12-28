@@ -12,8 +12,8 @@ its tradeoffs, and its test contract.
 This design covers fairness between scheduling identities inside one loaded
 model's executor.
 
-Each loaded model has its own executor, pending work, replicas, and runtime
-slots. Calls to different model ids do not share an executor. This policy
+Each loaded model has its own executor, pending work, and runtime slots.
+Calls to different model ids do not share an executor. This policy
 therefore acts independently for every model.
 
 V1 identifies work by a stable scheduling identity such as:
@@ -202,8 +202,7 @@ On completion:
 2. add its measured `service_ms / weight` to `virtual_service`;
 3. notify the executor loop that a slot and updated score are available.
 
-Active counts and times cover all replicas belonging to the executor. Fairness
-is per public model, not per replica.
+The executor tracks active counts and service time per public model.
 
 ### New and returning keys
 
@@ -245,7 +244,7 @@ Example with four slots and `N = 1`:
 - a key with a lower score can still receive another slot after reaching `N`;
 - if no other key is waiting, one key may continue using every slot.
 
-The cap applies across all replicas of the public model.
+The cap applies to all slots of the loaded model.
 
 The cap cannot help until a slot becomes free. If one client already holds every
 slot, a newly arrived client waits for the next completion. Avoiding that delay
@@ -263,10 +262,7 @@ For each free runtime slot:
 5. use round-robin order for remaining ties;
 6. pop the oldest job from that key;
 7. record its active start time;
-8. submit it to the selected replica.
-
-Replica selection remains separate. The executor first chooses the fair job and
-then uses the existing least-inflight and round-robin replica policy.
+8. run it on the model’s runtime.
 
 ## Queue limits and backpressure
 
@@ -348,8 +344,7 @@ boundary:
 - `SchedulerJob` retains the normalized key;
 - `LoadedModelExecutor` owns per-key FIFO buckets;
 - `_run_loop` applies the admission procedure;
-- replica completion reports the key and measured slot-time back to the parent
-  executor;
+- the executor records slot-time for the key when the request finishes;
 - snapshots aggregate all buckets and active jobs;
 - shutdown drains every bucket.
 
@@ -372,7 +367,7 @@ Backends do not interpret the fairness key.
 - failed active jobs receiving an elapsed-time charge;
 - per-key and total queue-limit rejection;
 - aggregate queue depth across buckets;
-- multi-replica active counts;
+- active counts for concurrent requests;
 - unload draining and failing every pending future.
 
 The tests cover effective capacities `1` and `4`. Capacity `4` exposes the

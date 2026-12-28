@@ -362,7 +362,6 @@ class ResponseEnvelope(BaseModel):
 class AdminLoadRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    replicas: int | None = Field(default=None, ge=1)
     target_inflight: int | None = Field(default=None, ge=1)
     vllm_max_model_len: int | None = Field(default=None, ge=256)
     vllm_kv_cache_dtype: str | None = None
@@ -441,9 +440,6 @@ class AdminModelEntry(BaseModel):
     configured_enabled: bool
     runtime_state: Literal["unloaded", "loading", "loaded", "unloading", "failed"]
     is_loaded: bool
-    replicas: int = Field(default=1, ge=1)
-    replica_max: int = Field(default=1, ge=1)
-    loaded_replicas: int = Field(default=0, ge=0)
     inflight_requests: int = Field(default=0, ge=0)
     queue_depth: int = Field(default=0, ge=0)
     runtime_inflight: int = Field(default=0, ge=0)
@@ -452,10 +448,8 @@ class AdminModelEntry(BaseModel):
     fairness: AdminFairnessSnapshot = Field(default_factory=AdminFairnessSnapshot)
     last_error: str | None = None
     vram_estimate_mib: int | None = Field(default=None, ge=0)
-    vram_estimate_replica_count: int | None = Field(default=None, ge=1)
     vram_estimate_source: Literal["observed_load_delta", "model_artifact_size", "unavailable"] = "unavailable"
     load_constraints: dict[str, Any] = Field(default_factory=dict)
-    load_recommendations: dict[str, Any] = Field(default_factory=dict)
     load_override: dict[str, Any] = Field(default_factory=dict)
     capabilities: ModelCapabilities = Field(default_factory=ModelCapabilities)
     definition: dict[str, Any] = Field(default_factory=dict)
@@ -488,7 +482,6 @@ class AdminGpuMemoryModelEstimate(BaseModel):
     configured_target_inflight: int = Field(default=1, ge=1)
     effective_target_inflight: int = Field(default=1, ge=1)
     vram_estimate_mib: int | None = Field(default=None, ge=0)
-    vram_estimate_replica_count: int | None = Field(default=None, ge=1)
     vram_estimate_source: Literal["observed_load_delta", "model_artifact_size", "unavailable"] = "unavailable"
 
 
