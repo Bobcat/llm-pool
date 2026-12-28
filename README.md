@@ -782,6 +782,7 @@ Notes:
 - For MTP, start `vllm_num_speculative_tokens` at 1 and tune it separately from llama.cpp's `--spec-draft-n-max`. The Gemma 4 example above uses 8.
 - The directory containing `vllm_serve_binary` is prepended to `PATH`, so subprocess helpers use the same isolated runtime.
 - `vllm_serve_library_path` is prepended to `LD_LIBRARY_PATH` for the subprocess.
+- The supplied systemd unit sets `MAX_JOBS=3` to limit parallel compilation during model startup. Set `MAX_JOBS` in `vllm_serve_env` to override it for one profile.
 - `vllm_serve_extra_args` is an escape hatch for upstream CLI flags that are model-specific but should still live in config.
 - Do not set `--max-num-seqs` in `vllm_serve_extra_args`; `target_inflight` owns it.
 - `target_inflight` maps to vLLM `--max-num-seqs`. The KV-cache budget and request lengths still determine whether all configured sequences fit at once.
@@ -1221,10 +1222,12 @@ in its own environment and configure its executable path in the model profile.
 
 ## Tests
 
-Run the full unit test suite:
+Install the HTTP client for FastAPI's `TestClient` in your development
+environment. The running service does not need it.
 
 ```bash
-python3 -m unittest discover -s tests
+python -m pip install httpx
+python -m unittest discover -s tests
 ```
 
 Useful targeted checks while editing runtime loading:
@@ -1241,7 +1244,9 @@ python3 -m unittest \
 
 ## Deployment Notes
 
-`deploy/systemd/` contains user-service helper scripts and notes for running the service under systemd.
+The [systemd unit](deploy/systemd/llm-pool.service) starts the API with a
+dedicated Python environment. Set `ExecStart` to its interpreter and check
+the working directory and settings path before enabling the unit.
 
 Current deployment shape:
 
