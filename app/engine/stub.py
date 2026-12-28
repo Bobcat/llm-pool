@@ -7,7 +7,6 @@ from app.schemas import ResponseRequest
 
 from .common import _estimate_model_artifact_size_mib
 from .common import _load_constraints_for_backend
-from .common import _load_recommendations_for_backend
 from .common import _model_definition_payload
 from .common import _model_response_formats
 from .common import _model_supports_file_inputs
@@ -78,7 +77,7 @@ class StubEngine:
                         "model_artifact_size" if vram_estimate_mib is not None else "unavailable"
                     ),
                     "load_constraints": _load_constraints_for_backend(settings.engine.backend),
-                    "load_recommendations": _load_recommendations_for_backend(settings.engine.backend),
+                    "load_recommendations": {},
                     "load_override": {},
                     "capabilities": {
                         "modalities": list(model_settings.modalities),
@@ -86,10 +85,7 @@ class StubEngine:
                             settings.engine.backend,
                             model_settings.remote_file_mode,
                         ),
-                        "multi_turn": _model_supports_multi_turn(
-                            settings.engine.backend,
-                            model_settings.prompt_format,
-                        ),
+                        "multi_turn": _model_supports_multi_turn(settings.engine.backend),
                         "thinking_modes": _model_thinking_modes(
                             settings.engine.backend,
                             model_settings.prompt_format,
@@ -168,7 +164,7 @@ class StubEngine:
             "vram_estimate_mib": vram_estimate_mib,
             "vram_estimate_source": "model_artifact_size" if vram_estimate_mib is not None else "unavailable",
             "load_constraints": _load_constraints_for_backend(settings.engine.backend),
-            "load_recommendations": _load_recommendations_for_backend(settings.engine.backend),
+            "load_recommendations": {},
             "load_override": {},
             "definition": _model_definition_payload(
                 model_settings,
@@ -204,7 +200,7 @@ class StubEngine:
             "vram_estimate_mib": vram_estimate_mib,
             "vram_estimate_source": "model_artifact_size" if vram_estimate_mib is not None else "unavailable",
             "load_constraints": _load_constraints_for_backend(settings.engine.backend),
-            "load_recommendations": _load_recommendations_for_backend(settings.engine.backend),
+            "load_recommendations": {},
             "load_override": {},
             "definition": _model_definition_payload(
                 model_settings,

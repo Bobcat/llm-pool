@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from concurrent.futures import CancelledError
 import importlib.util
-import sys
 import threading
 import time
 import types
@@ -77,67 +76,12 @@ class ModelRouterEngineTests(unittest.TestCase):
         self.assertEqual(server_result.text, "server:server-model#1")
         self.assertEqual(sorted(engine._models.keys()), ["server-model#1", "stub-model#1"])
 
-    def test_dispatches_llama_cpp_backend(self) -> None:
-        settings = AppSettings(
-            service=ServiceSettings(),
-            engine=EngineSettings(
-                backend="stub",
-                models={
-                    "stub-model": ModelSettings(model_path="/models/stub"),
-                    "gguf-model": ModelSettings(
-                        model_path="/models/test.gguf",
-                        backend="llama_cpp",
-                    ),
-                },
-            ),
-        )
-
-        class FakeLlamaCppEngine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=f"gguf:{request.model}")
-
-        with mock.patch.object(engine_module, "LlamaCppEngine", FakeLlamaCppEngine):
-            engine = ModelRouterEngine(settings)
-            gguf_result = engine.complete(ResponseRequest(model="gguf-model", input="hello"))
-
-        self.assertEqual(gguf_result.text, "gguf:gguf-model#1")
-
     def test_rejects_thinking_override_when_model_has_no_thinking_capability(self) -> None:
-        settings = AppSettings(
-            service=ServiceSettings(),
-            engine=EngineSettings(
-                models={
-                    "gguf-model": ModelSettings(
-                        model_path="/models/test.gguf",
-                        backend="llama_cpp",
-                        prompt_format="generic",
-                    ),
-                },
-            ),
-        )
-
-        class FakeLlamaCppEngine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=f"gguf:{request.model}")
-
-        with mock.patch.object(engine_module, "LlamaCppEngine", FakeLlamaCppEngine):
-            engine = ModelRouterEngine(settings)
-
-            with self.assertRaises(engine_module.RequestAdmissionError) as exc_info:
-                engine.complete(
-                    ResponseRequest(
-                        model="gguf-model",
-                        input="hello",
-                        thinking="enabled",
-                    )
-                )
-
+        settings = AppSettings(engine=EngineSettings(models={"local": ModelSettings(model_path="/models/test")}))
+        engine = ModelRouterEngine(settings)
+        self.addCleanup(engine.close)
+        with self.assertRaises(engine_module.RequestAdmissionError) as exc_info:
+            engine.complete(ResponseRequest(model="local", input="hello", thinking="enabled"))
         self.assertEqual(exc_info.exception.code, "thinking_unsupported")
 
     def test_rejects_file_input_when_model_does_not_advertise_it(self) -> None:
@@ -392,6 +336,8 @@ class ModelRouterEngineTests(unittest.TestCase):
 
         self.assertEqual(result.text, "llama-server:llama-model#1")
         self.assertEqual(model["effective_target_inflight"], 3)
+        self.assertEqual(model["load_constraints"]["llama_server_n_ctx"]["minimum"], 1)
+        self.assertEqual(model["load_recommendations"], {})
         self.assertEqual(entry["runtime_state"], "unloaded")
         self.assertTrue(runtime.closed)
 
@@ -923,7 +869,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         self.assertEqual(loaded_model["load_recommendations"], {})
         self.assertNotIn("device", loaded_model["definition"])
         self.assertNotIn("exllama_cache_size", loaded_model["definition"])
-        self.assertNotIn("gguf_n_ctx", loaded_model["definition"])
+        self.assertNotIn("llama_server_n_ctx", loaded_model["definition"])
 
         failed_model = payload["models"][1]
         self.assertEqual(failed_model["name"], "broken-model")
@@ -943,7 +889,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         self.assertEqual(failed_model["load_recommendations"], {})
         self.assertNotIn("device", failed_model["definition"])
         self.assertNotIn("exllama_cache_size", failed_model["definition"])
-        self.assertNotIn("gguf_n_ctx", failed_model["definition"])
+        self.assertNotIn("llama_server_n_ctx", failed_model["definition"])
 
         unloaded_model = payload["models"][2]
         self.assertEqual(unloaded_model["name"], "disabled-model")
@@ -963,97 +909,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         self.assertEqual(unloaded_model["load_recommendations"], {})
         self.assertNotIn("device", unloaded_model["definition"])
         self.assertNotIn("exllama_cache_size", unloaded_model["definition"])
-        self.assertNotIn("gguf_n_ctx", unloaded_model["definition"])
-
-    def test_admin_models_payload_reports_gguf_load_constraints(self) -> None:
-        settings = AppSettings(
-            service=ServiceSettings(),
-            engine=EngineSettings(
-                backend="llama_cpp",
-                models={
-                    "gguf-model": ModelSettings(model_path="/models/test.gguf", backend="llama_cpp"),
-                },
-            ),
-        )
-
-        class FakeLlamaCppEngine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-                self._load_errors = {}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=f"gguf:{request.model}")
-
-        with mock.patch.object(engine_module, "LlamaCppEngine", FakeLlamaCppEngine):
-            engine = ModelRouterEngine(settings)
-
-        payload = engine.admin_models_payload()
-        self.assertEqual(
-            payload["models"][0]["load_constraints"],
-            {
-                "gguf_n_ctx": {
-                    "kind": "integer",
-                    "minimum": 1,
-                    "step": 1,
-                },
-                "gguf_flash_attn": {
-                    "kind": "enum",
-                    "default": "auto",
-                    "allowed_values": ["on", "off", "auto"],
-                    "examples": ["auto", "on", "off"],
-                },
-                "gguf_type_k": {
-                    "kind": "string_or_null",
-                    "format": "ggml_type_name",
-                    "default": "f16",
-                    "allowed_values": ["f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"],
-                    "examples": ["f16", "q8_0", "q4_0"],
-                },
-                "gguf_type_v": {
-                    "kind": "string_or_null",
-                    "format": "ggml_type_name",
-                    "default": "f16",
-                    "allowed_values": ["f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"],
-                    "examples": ["f16", "q8_0", "q4_0"],
-                },
-            },
-        )
-        self.assertIn("gguf_n_ctx", payload["models"][0]["definition"])
-        self.assertIn("gguf_flash_attn", payload["models"][0]["definition"])
-        self.assertIn("gguf_type_k", payload["models"][0]["definition"])
-        self.assertIn("gguf_type_v", payload["models"][0]["definition"])
-        self.assertEqual(
-            payload["models"][0]["load_recommendations"],
-            {
-                "gguf_cache_type_pairs": {
-                    "kind": "pair_presets",
-                    "fields": ["gguf_type_k", "gguf_type_v"],
-                    "recommended_pairs": [
-                        {
-                            "label": "f16/f16",
-                            "gguf_type_k": "f16",
-                            "gguf_type_v": "f16",
-                        },
-                        {
-                            "label": "q8_0/q8_0",
-                            "gguf_type_k": "q8_0",
-                            "gguf_type_v": "q8_0",
-                        },
-                        {
-                            "label": "q4_0/q4_0",
-                            "gguf_type_k": "q4_0",
-                            "gguf_type_v": "q4_0",
-                        },
-                    ],
-                    "notes": [
-                        "Service-curated presets for GGUF cache types.",
-                        "Prefer symmetric GGUF K/V pairs by default; asymmetric pairs may reduce or disable GPU offload in upstream llama.cpp.",
-                    ],
-                }
-            },
-        )
-        self.assertNotIn("device", payload["models"][0]["definition"])
-        self.assertNotIn("exllama_cache_size", payload["models"][0]["definition"])
+        self.assertNotIn("llama_server_n_ctx", unloaded_model["definition"])
 
     def test_tracks_inflight_requests_around_complete(self) -> None:
         settings = AppSettings(
@@ -1377,8 +1233,8 @@ class ModelRouterEngineTests(unittest.TestCase):
     def test_target_inflight_load_override_is_rejected_for_clamped_backend(self) -> None:
         with self.assertRaisesRegex(ValueError, "unsupported load override"):
             ModelRouterEngine.__new__(ModelRouterEngine)._apply_load_override(
-                ModelSettings(model_path="/models/test.gguf", backend="llama_cpp"),
-                resolved_backend="llama_cpp",
+                ModelSettings(model_path="/models/test", backend="stub"),
+                resolved_backend="stub",
                 load_override={"target_inflight": 2},
             )
 
@@ -1443,68 +1299,6 @@ class ModelRouterEngineTests(unittest.TestCase):
 
         self.assertEqual(sorted(entered_replicas), ["replica-model#1", "replica-model#2"])
         self.assertEqual(sorted(result.text for result in results), ["stub:replica-model#1", "stub:replica-model#2"])
-
-    def test_load_model_applies_gguf_load_overrides(self) -> None:
-        settings = AppSettings(
-            service=ServiceSettings(),
-            engine=EngineSettings(
-                backend="llama_cpp",
-                models={
-                    "gguf-model": ModelSettings(
-                        model_path="/models/test.gguf",
-                        backend="llama_cpp",
-                        enabled=False,
-                        gguf_n_ctx=4096,
-                        gguf_flash_attn="off",
-                        gguf_type_k="f16",
-                        gguf_type_v="f16",
-                    ),
-                },
-            ),
-        )
-
-        captured: dict[str, object] = {}
-
-        class FakeBackend:
-            def __init__(self):
-                self._models = {}
-                self._load_errors = {}
-
-        engine = ModelRouterEngine(settings)
-
-        def fake_build_backend(backend: str, scoped_settings: AppSettings):
-            model_settings = next(iter(scoped_settings.engine.models.values()))
-            captured["backend"] = backend
-            captured["replica_ids"] = sorted(scoped_settings.engine.models.keys())
-            captured["gguf_n_ctx"] = model_settings.gguf_n_ctx
-            captured["gguf_flash_attn"] = model_settings.gguf_flash_attn
-            captured["gguf_type_k"] = model_settings.gguf_type_k
-            captured["gguf_type_v"] = model_settings.gguf_type_v
-            backend_instance = FakeBackend()
-            backend_instance._models = {name: object() for name in scoped_settings.engine.models}
-            return backend_instance
-
-        with mock.patch.object(engine, "_build_backend_engine", side_effect=fake_build_backend):
-            entry = engine.load_model(
-                "gguf-model",
-                AdminLoadRequest(
-                    gguf_n_ctx=32768,
-                    gguf_flash_attn="AUTO",
-                    gguf_type_k="Q8_0",
-                    gguf_type_v="q4_0",
-                ),
-            )
-
-        self.assertEqual(captured["backend"], "llama_cpp")
-        self.assertEqual(captured["replica_ids"], ["gguf-model#1"])
-        self.assertEqual(captured["gguf_n_ctx"], 32768)
-        self.assertEqual(captured["gguf_flash_attn"], "auto")
-        self.assertEqual(captured["gguf_type_k"], "q8_0")
-        self.assertEqual(captured["gguf_type_v"], "q4_0")
-        self.assertEqual(
-            entry["load_override"],
-            {"gguf_n_ctx": 32768, "gguf_flash_attn": "auto", "gguf_type_k": "Q8_0", "gguf_type_v": "q4_0"},
-        )
 
     def test_load_model_applies_llama_server_load_overrides(self) -> None:
         settings = AppSettings(
@@ -1729,29 +1523,11 @@ class ModelRouterEngineTests(unittest.TestCase):
         build_backend_engine.assert_not_called()
 
     def test_load_model_rejects_override_while_model_is_already_loaded(self) -> None:
-        settings = AppSettings(
-            service=ServiceSettings(),
-            engine=EngineSettings(
-                backend="llama_cpp",
-                models={
-                    "gguf-model": ModelSettings(model_path="/models/test.gguf", backend="llama_cpp"),
-                },
-            ),
-        )
-
-        class FakeLlamaCppEngine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-                self._load_errors = {}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                return EngineResult(text=f"gguf:{request.model}")
-
-        with mock.patch.object(engine_module, "LlamaCppEngine", FakeLlamaCppEngine):
-            engine = ModelRouterEngine(settings)
-
+        settings = AppSettings(engine=EngineSettings(models={"local": ModelSettings(model_path="/models/test")}))
+        engine = ModelRouterEngine(settings)
+        self.addCleanup(engine.close)
         with self.assertRaises(ValueError) as exc_info:
-            engine.load_model("gguf-model", AdminLoadRequest(gguf_n_ctx=32768))
+            engine.load_model("local", AdminLoadRequest(llama_server_n_ctx=32768))
 
         self.assertEqual(
             str(exc_info.exception),
@@ -1762,9 +1538,9 @@ class ModelRouterEngineTests(unittest.TestCase):
         settings = AppSettings(
             service=ServiceSettings(),
             engine=EngineSettings(
-                backend="llama_cpp",
+                backend="llama_server",
                 models={
-                    "gguf-model": ModelSettings(model_path="/models/test.gguf", backend="llama_cpp", enabled=False),
+                    "gguf-model": ModelSettings(model_path="/models/test.gguf", backend="llama_server", enabled=False),
                 },
             ),
         )
@@ -1776,73 +1552,8 @@ class ModelRouterEngineTests(unittest.TestCase):
 
         self.assertEqual(
             str(exc_info.exception),
-            "unsupported load override for llama_cpp backend: vllm_max_model_len",
+            "unsupported load override for llama_server backend: vllm_max_model_len",
         )
-
-    def test_load_model_rejects_invalid_gguf_cache_type_override(self) -> None:
-        settings = AppSettings(
-            service=ServiceSettings(),
-            engine=EngineSettings(
-                backend="llama_cpp",
-                models={
-                    "gguf-model": ModelSettings(model_path="/models/test.gguf", backend="llama_cpp", enabled=False),
-                },
-            ),
-        )
-
-        engine = ModelRouterEngine(settings)
-
-        with self.assertRaises(ValueError) as exc_info:
-            engine.load_model("gguf-model", AdminLoadRequest(gguf_type_k="q8-0"))
-
-        self.assertEqual(
-            str(exc_info.exception),
-            "GGUF cache type must contain only letters, digits, and underscores",
-        )
-
-    def test_load_model_rejects_invalid_gguf_flash_attn_override(self) -> None:
-        settings = AppSettings(
-            service=ServiceSettings(),
-            engine=EngineSettings(
-                backend="llama_cpp",
-                models={
-                    "gguf-model": ModelSettings(model_path="/models/test.gguf", backend="llama_cpp", enabled=False),
-                },
-            ),
-        )
-
-        engine = ModelRouterEngine(settings)
-
-        with self.assertRaises(ValueError) as exc_info:
-            engine.load_model("gguf-model", AdminLoadRequest(gguf_flash_attn="sometimes"))
-
-        self.assertEqual(
-            str(exc_info.exception),
-            "gguf_flash_attn must be one of: on, off, auto",
-        )
-
-    def test_load_model_rejects_unknown_gguf_cache_type_override(self) -> None:
-        settings = AppSettings(
-            service=ServiceSettings(),
-            engine=EngineSettings(
-                backend="llama_cpp",
-                models={
-                    "gguf-model": ModelSettings(model_path="/models/test.gguf", backend="llama_cpp", enabled=False),
-                },
-            ),
-        )
-
-        fake_llama_cpp = types.ModuleType("llama_cpp")
-        fake_llama_cpp.GGML_TYPE_Q8_0 = 17
-        fake_llama_cpp.GGML_TYPE_Q4_0 = 18
-
-        engine = ModelRouterEngine(settings)
-
-        with mock.patch.dict(sys.modules, {"llama_cpp": fake_llama_cpp}):
-            with self.assertRaises(ValueError) as exc_info:
-                engine.load_model("gguf-model", AdminLoadRequest(gguf_type_k="foo"))
-
-        self.assertEqual(str(exc_info.exception), "unsupported GGUF cache type: 'foo'")
 
     def test_load_model_rejects_model_that_is_unloading(self) -> None:
         settings = AppSettings(
@@ -1925,31 +1636,6 @@ class ModelRouterEngineTests(unittest.TestCase):
         self.assertFalse(entry["is_loaded"])
         self.assertNotIn("other-model#1", engine._models)
         cleanup_runtime.assert_called_once()
-
-    def test_cleanup_gguf_runtime_closes_and_releases_llm(self) -> None:
-        class FakeLlama:
-            def __init__(self) -> None:
-                self.closed = False
-
-            def close(self) -> None:
-                self.closed = True
-
-        class FakeGgufRuntime:
-            def __init__(self, llm: FakeLlama) -> None:
-                self.llm = llm
-
-        fake_llm = FakeLlama()
-        runtime = FakeGgufRuntime(fake_llm)
-        engine = ModelRouterEngine.__new__(ModelRouterEngine)
-
-        with (
-            mock.patch.object(router_module, "_empty_cuda_allocator_cache"),
-            mock.patch.object(router_module.gc, "collect"),
-        ):
-            engine._cleanup_runtime(runtime)
-
-        self.assertTrue(fake_llm.closed)
-        self.assertIsNone(runtime.llm)
 
     def test_unload_model_waits_for_inflight_and_blocks_new_requests(self) -> None:
         settings = AppSettings(

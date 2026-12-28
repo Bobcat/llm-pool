@@ -339,7 +339,6 @@ If that boundary is kept clean, moving from local adapters to subprocess-backed 
 
 The scheduler should not know about:
 
-- `llama_cpp.Llama`
 - backend-specific locks
 - backend-specific tokenizer object types
 - child transport message shapes

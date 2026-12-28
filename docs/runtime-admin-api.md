@@ -16,7 +16,7 @@ It controls live runtime state only:
 Managed backend behavior:
 
 - this admin API is implemented and is the live control plane used by the workbench
-- `replicas` is a common runtime-only load override; `target_inflight` is available for `llama_server`, `openai_remote`, `vllm_serve`, `trtllm_serve`, and `sglang_serve`; backend-specific overrides are implemented for `llama_cpp`, `vllm`, `vllm_serve`, `trtllm_serve`, `sglang_serve`, and `llama_server`
+- `replicas` is a common runtime-only load override; `target_inflight` is available for `llama_server`, `openai_remote`, `vllm_serve`, `trtllm_serve`, and `sglang_serve`; backend-specific overrides are implemented for `vllm`, `vllm_serve`, `trtllm_serve`, `sglang_serve`, and `llama_server`
 - `llama_server` load/unload starts and stops a managed native `llama-server` subprocess; binary path, model path, library path, `mmproj`, draft model path, host, port, and extra native args stay in model config
 - `vllm_serve` load/unload starts and stops a managed local `vllm serve` subprocess; binary path, target model id/path, library path, environment, host, port, API key, and extra CLI args stay in model config
 - `trtllm_serve` load/unload starts and stops a managed local `trtllm-serve` process group; binary path, target model id/path, library path, environment, host, port, TensorRT-LLM config, parser names, and extra CLI args stay in model config
@@ -32,7 +32,7 @@ Managed backend behavior:
   - [Rendered prompts](#rendered-prompts)
   - [Tool calls and reasoning](#tool-calls-and-reasoning)
   - [Model-specific sampling](#model-specific-sampling)
-- [TranslateGemma Request Notes](#translategemma-request-notes)
+- [Translation requests](#translation-requests)
 - [Endpoints](#endpoints)
   - [`GET /v1/admin/models`](#get-v1adminmodels)
   - [`GET /v1/admin/gpu-memory`](#get-v1admingpu-memory)
@@ -296,13 +296,12 @@ set `remote_fixed_sampling: true` and configure the permitted values in
 `recommended_decoding`. In either mode, the pool omits sampling values that
 differ from the provider's fixed values.
 
-## TranslateGemma Request Notes
+## Translation requests
 
-llama_cpp models configured with `prompt_format: "translategemma_template"` use the official structured TranslateGemma request shape internally. They remain single-turn text models and continue to report `capabilities.multi_turn: false`.
-
-Known-source requests should include both `source_lang_code` and `target_lang_code`.
-
-Mixed-source requests may omit `source_lang_code`, or set it to `"auto"` or `"mixed"`, while still providing `target_lang_code`. In that mode, the runtime keeps the structured TranslateGemma path, uses an internal valid source-language fallback, and prepends a short instruction asking the model to detect the source language per segment. This supports payloads where one `input` contains multiple source languages; it is not a raw Gemma prompt/tokenizer path.
+Send the source text in `input` and describe the translation in `instructions`.
+The pool rejects `source_lang_code` or `target_lang_code` with HTTP 422, even
+when the value is `null`. This prevents a former TranslateGemma request from
+reaching a chat model without translation instructions.
 
 ## Endpoints
 
@@ -316,118 +315,45 @@ limit is unknown.
 
 This endpoint is the main UI source of truth.
 
-Example response:
+Selected fields for a managed GGUF model before loading.
 
 ```json
 {
   "models": [
     {
-      "name": "google_gemma-4-E2B-it-Q8_0-gguf",
-      "resolved_backend": "llama_cpp",
-      "configured_enabled": true,
-      "runtime_state": "loaded",
-      "is_loaded": true,
-      "replicas": 3,
-      "replica_max": 4,
-      "loaded_replicas": 3,
-      "inflight_requests": 0,
-      "queue_depth": 0,
-      "runtime_inflight": 0,
+      "name": "gemma-4-26b-a4b-it-ud-q5ks-llama-server",
+      "resolved_backend": "llama_server",
+      "configured_enabled": false,
+      "runtime_state": "unloaded",
+      "is_loaded": false,
+      "replicas": 1,
+      "replica_max": 1,
+      "loaded_replicas": 0,
       "configured_target_inflight": 1,
       "effective_target_inflight": 1,
-      "fairness": {
-        "rejected_per_key_limit": 0,
-        "rejected_executor_limit": 0,
-        "keys": []
-      },
-      "last_error": null,
-      "vram_estimate_mib": 57200,
-      "vram_estimate_replica_count": 3,
-      "vram_estimate_source": "model_artifact_size",
       "load_constraints": {
-        "gguf_n_ctx": {
+        "llama_server_n_ctx": {
           "kind": "integer",
           "minimum": 1,
           "step": 1
-        },
-        "gguf_flash_attn": {
-          "kind": "enum",
-          "default": "auto",
-          "allowed_values": ["on", "off", "auto"],
-          "examples": ["auto", "on", "off"]
-        },
-        "gguf_type_k": {
-          "kind": "string_or_null",
-          "format": "ggml_type_name",
-          "default": "f16",
-          "allowed_values": ["f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"],
-          "examples": ["f16", "q8_0", "q4_0"]
-        },
-        "gguf_type_v": {
-          "kind": "string_or_null",
-          "format": "ggml_type_name",
-          "default": "f16",
-          "allowed_values": ["f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"],
-          "examples": ["f16", "q8_0", "q4_0"]
         }
       },
-      "load_recommendations": {
-        "gguf_cache_type_pairs": {
-          "kind": "pair_presets",
-          "fields": ["gguf_type_k", "gguf_type_v"],
-          "recommended_pairs": [
-            {
-              "label": "f16/f16",
-              "gguf_type_k": "f16",
-              "gguf_type_v": "f16"
-            },
-            {
-              "label": "q8_0/q8_0",
-              "gguf_type_k": "q8_0",
-              "gguf_type_v": "q8_0"
-            },
-            {
-              "label": "q4_0/q4_0",
-              "gguf_type_k": "q4_0",
-              "gguf_type_v": "q4_0"
-            }
-          ],
-          "notes": [
-            "Service-curated presets for GGUF cache types.",
-            "Prefer symmetric GGUF K/V pairs by default; asymmetric pairs may reduce or disable GPU offload in upstream llama.cpp."
-          ]
-        }
+      "load_recommendations": {},
+      "capabilities": {
+        "modalities": [
+          "text",
+          "image"
+        ],
+        "multi_turn": true,
+        "thinking_modes": [
+          "default"
+        ]
       },
       "load_override": {},
-      "capabilities": {
-        "modalities": ["text"],
-        "file_inputs": false,
-        "multi_turn": true,
-        "ordered_system_messages": false,
-        "tool_calling": false,
-        "tool_loop_reasoning": "always",
-        "thinking_modes": ["default", "enabled", "disabled"],
-        "reasoning_efforts": [],
-        "reasoning_default": null,
-        "max_output_tokens": 4096,
-        "thinking_token_budget": null,
-        "response_formats": ["text"]
-      },
       "definition": {
-        "model_path": "/home/gunnar/models/google_gemma-4-E2B-it-Q8_0/google_gemma-4-E2B-it-Q8_0.gguf",
-        "backend": "llama_cpp",
-        "prompt_format": "gemma4_template",
-        "enable_thinking": null,
-        "tool_loop_reasoning": "always",
-        "enabled": true,
-        "replicas": 3,
-        "replica_max": 4,
-        "target_inflight": 1,
-        "gguf_n_gpu_layers": -1,
-        "gguf_n_ctx": 4096,
-        "gguf_flash_attn": "auto",
-        "gguf_type_k": null,
-        "gguf_type_v": null
+        "backend": "llama_server",
+        "enabled": false,
+        "llama_server_n_ctx": 4096
       }
     }
   ]
@@ -452,18 +378,18 @@ Notes:
 - `vram_estimate_source` is either `observed_load_delta`, `model_artifact_size`, or `unavailable`
 - `capabilities.modalities` lists the accepted input modalities: `text`, `image`, and `audio`; a model may advertise any configured combination, with `text` added by default
 - `capabilities.file_inputs` reports whether the model accepts `file` content items; this is currently limited to `openai_remote` models with `remote_file_mode` configured
-- `capabilities.multi_turn` reports whether the model accepts a multi-turn `messages` array on `POST /v1/responses`; this is `true` for `llama_server`, `openai_remote`, `trtllm_serve`, `sglang_serve`, `vllm`, and `vllm_serve` models and for supported text-only `llama_cpp` chat prompt formats (`generic`, `mistral_template`, `qwen3_template`, `gemma4_template`), but remains `false` for `llama_cpp` `translategemma_template`
+- `capabilities.multi_turn` reports whether the model accepts a multi-turn `messages` array on `POST /v1/responses`. All current backends except the test stub support it.
 - `capabilities.ordered_system_messages` indicates whether the model accepts system messages in their original positions in `messages`.
 - `capabilities.tool_calling` is true for `vllm_serve` with automatic tool choice and a tool parser, or for `openai_remote` with `remote_tool_calling` enabled.
 - `capabilities.tool_loop_reasoning` tells the client when to include [reasoning from earlier tool calls](#tool-calls-and-reasoning) in the same user turn.
-- `capabilities.thinking_modes` lists accepted values for request-level `thinking`; models without a safe per-request control report only `["default"]`, while supported vLLM Gemma4/Qwen3, `vllm_serve` Gemma4 and Nemotron 3.5 Lightning, TensorRT-LLM Gemma4, SGLang Gemma4, `llama_cpp` Gemma4, and configured remote models report `["default", "enabled", "disabled"]`
+- `capabilities.thinking_modes` lists accepted values for request-level `thinking`; models without a safe per-request control report only `["default"]`, while supported vLLM Gemma4/Qwen3, `vllm_serve` Gemma4 and Nemotron 3.5 Lightning, TensorRT-LLM Gemma4, SGLang Gemma4, and configured remote models report `["default", "enabled", "disabled"]`
 - `capabilities.reasoning_efforts` lists provider-defined values accepted by `reasoning_effort`; an empty list means the model has no such control
 - `capabilities.reasoning_default` gives the suggested initial selection. Configure `reasoning_default` with a value from `reasoning_efforts`. For an on/off control the pool derives the selection from the configured thinking switch. The value is `null` when no default is available. Clients send the selected value explicitly.
 - `capabilities.max_output_tokens` is the ceiling for `decoding.max_tokens`, including reasoning. It defaults to 4,096. Only `vllm_serve` accepts `engine.models.<name>.max_output_tokens` from 1 to 8,192. The pool checks the requested value or the shared decoding default before queueing. Values above the model ceiling return `400 max_tokens_out_of_range`. Values outside 1–8,192 fail request validation with HTTP 422. The model's context window can limit output further.
 - `capabilities.thinking_token_budget` is `null` when unsupported, otherwise it contains the inclusive `{ "minimum", "maximum" }` range; a request must still leave at least one output token after the budget
 - `capabilities.response_formats` is `["text", "json_schema"]` for `vllm_serve`; `trtllm_serve`, `sglang_serve`, and other backends report `["text"]`
 - `load_constraints` describes backend-specific live-load fields for UI controls
-- `load_recommendations` describes service-curated recommended presets and pairings for UI defaults
+- `load_recommendations` is an empty object for every current backend
 - `load_override` reports the runtime-only override currently active on a loaded model
 - `definition` contains common model fields plus only the fields relevant to the resolved backend
 
@@ -480,17 +406,6 @@ Rules:
 - if a `default` is present in `load_constraints`, the UI may use it as the concrete runtime default when both `definition` and `load_override` resolve to `null`
 - `load_constraints` is derived from the resolved backend, not from whether the model is currently loaded or unloaded
 - when this document and upstream backend docs differ, the UI should follow the live `load_constraints` payload returned by the service
-
-#### UI-Facing `load_recommendations`
-
-For UI work, `load_recommendations` is the source of truth for which presets the service recommends surfacing first.
-
-Rules:
-
-- `load_recommendations` is optional and additive; it does not replace `load_constraints`
-- fields listed in `recommended_pairs` must still be validated against `load_constraints`
-- the service may accept more combinations than it recommends
-- the UI should treat these presets as convenience defaults, not as an exhaustive list of allowed values
 
 #### Effective Loaded Values
 
@@ -517,22 +432,15 @@ Example:
 ```json
 {
   "load_override": {
-    "gguf_type_k": null
+    "llama_server_spec_draft_p_min": 0.0
   },
   "definition": {
-    "gguf_type_k": "q8_0"
+    "llama_server_spec_draft_p_min": 0.25
   }
 }
 ```
 
-In this case, the effective loaded value is `null`.
-
-For `llama_cpp` GGUF cache fields, the UI may interpret the effective cache type value as:
-
-- field absent in `load_override` and absent or `null` in `definition`: use `load_constraints.<field>.default`, currently `"f16"`
-- effective value `null`: use `load_constraints.<field>.default`, currently `"f16"`
-- effective value `"q8_0"`: `q8_0`
-- effective value `"q4_0"`: `q4_0`
+The effective value is `0.0`. Testing for truthiness would incorrectly select `0.25`.
 
 #### Current `load_constraints` Shapes
 
@@ -549,66 +457,6 @@ Backends that support a load-time inflight target include this constraint:
 ```
 
 The examples below show the additional backend-specific constraints.
-
-`llama_cpp` GGUF:
-
-```json
-{
-  "gguf_n_ctx": {
-    "kind": "integer",
-    "minimum": 1,
-    "step": 1
-  },
-  "gguf_flash_attn": {
-    "kind": "enum",
-    "default": "auto",
-    "allowed_values": ["on", "off", "auto"],
-    "examples": ["auto", "on", "off"]
-  },
-  "gguf_type_k": {
-    "kind": "string_or_null",
-    "format": "ggml_type_name",
-    "default": "f16",
-    "allowed_values": ["f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"],
-    "examples": ["f16", "q8_0", "q4_0"]
-  },
-  "gguf_type_v": {
-    "kind": "string_or_null",
-    "format": "ggml_type_name",
-    "default": "f16",
-    "allowed_values": ["f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"],
-    "examples": ["f16", "q8_0", "q4_0"]
-  }
-}
-```
-
-GGUF recommended presets:
-
-```json
-{
-  "gguf_cache_type_pairs": {
-    "kind": "pair_presets",
-    "fields": ["gguf_type_k", "gguf_type_v"],
-    "recommended_pairs": [
-      {
-        "label": "f16/f16",
-        "gguf_type_k": "f16",
-        "gguf_type_v": "f16"
-      },
-      {
-        "label": "q8_0/q8_0",
-        "gguf_type_k": "q8_0",
-        "gguf_type_v": "q8_0"
-      },
-      {
-        "label": "q4_0/q4_0",
-        "gguf_type_k": "q4_0",
-        "gguf_type_v": "q4_0"
-      }
-    ]
-  }
-}
-```
 
 vLLM and vLLM Serve:
 
@@ -815,12 +663,6 @@ llama-server:
 }
 ```
 
-The `openai_remote` backend and the test stub have no load recommendations.
-
-```json
-{}
-```
-
 ### `GET /v1/admin/gpu-memory`
 
 Returns current GPU memory usage (from `nvidia-smi`) and per-model VRAM estimates.
@@ -840,7 +682,7 @@ Example response:
   ],
   "models": [
     {
-      "name": "google_gemma-4-E2B-it-Q8_0-gguf",
+      "name": "gemma-2b-llama-server",
       "runtime_state": "loaded",
       "is_loaded": true,
       "configured_target_inflight": 1,
@@ -919,7 +761,6 @@ Supported load override fields:
 
 - public model: `replicas`
 - supported concurrent server backends: `target_inflight`
-- `llama_cpp`: `gguf_n_ctx`, `gguf_flash_attn`, `gguf_type_k`, `gguf_type_v`
 - vLLM and vLLM Serve: `vllm_max_model_len`, `vllm_kv_cache_dtype`, `vllm_kv_cache_memory_bytes`, `vllm_max_pixels`, `vllm_speculative_method`, `vllm_speculative_model`, `vllm_speculative_moe_backend`, `vllm_speculative_attention_backend`, `vllm_num_speculative_tokens`
 - TensorRT-LLM Serve: `trtllm_max_seq_len`, `trtllm_kv_cache_memory_bytes`, `trtllm_max_num_tokens`, `trtllm_enable_chunked_prefill`, `trtllm_kv_cache_dtype`
 - SGLang Serve: `sglang_context_length`, `sglang_mem_fraction_static`, `sglang_max_total_tokens`, `sglang_chunked_prefill_size`, `sglang_kv_cache_dtype`, `sglang_speculative_algorithm`, `sglang_speculative_draft_model`, `sglang_speculative_num_steps`, `sglang_speculative_num_draft_tokens`, `sglang_speculative_eagle_topk`
@@ -931,33 +772,6 @@ Example load bodies:
 {
   "replicas": 3,
   "target_inflight": 4
-}
-```
-
-```json
-{
-  "gguf_n_ctx": 8192
-}
-```
-
-```json
-{
-  "gguf_n_ctx": 16384
-}
-```
-
-```json
-{
-  "gguf_n_ctx": 32768
-}
-```
-
-```json
-{
-  "gguf_n_ctx": 32768,
-  "gguf_flash_attn": "auto",
-  "gguf_type_k": "q8_0",
-  "gguf_type_v": "q4_0"
 }
 ```
 
@@ -1066,25 +880,6 @@ llama-server load override notes:
 - `llama_server_extra_args` must not set `--parallel`; `target_inflight` owns it.
 - Loading a `llama_server` model starts a local `llama-server` subprocess. Unloading terminates that subprocess, so VRAM is released by the native server process rather than by Python object cleanup alone.
 
-`gguf_type_k` and `gguf_type_v` format:
-
-- omitted or `null`: use the runtime default cache type
-- `"<ggml_type_name>"`: a GGML cache type name, for example `"f16"`, `"q8_0"`, or `"q4_0"`
-
-`gguf_flash_attn` format:
-
-- omitted: do not override the current configured value
-- `"on"`: force Flash Attention on
-- `"off"`: force Flash Attention off
-- `"auto"`: use the runtime auto mode
-
-Upstream references for these backend-specific value sets:
-
-- `llama_cpp` GGUF cache `allowed_values` and default `f16` are based on the official `llama.cpp` server docs:
-  https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
-- The conservative GGUF preset guidance above is informed by upstream llama.cpp reports that asymmetric K/V pairs can disable GPU offload in some setups:
-  https://github.com/ggml-org/llama.cpp/issues/20866
-
 These overrides are runtime-only:
 
 - they do not modify `settings.json`
@@ -1093,121 +888,27 @@ These overrides are runtime-only:
 - `replicas` in the load request does not modify `definition.replicas`; it only selects the replica count for that one live load
 - `target_inflight` in the load request does not modify `definition.target_inflight`; it sets scheduler and managed-server concurrency for that one live load
 
-Example response:
+Selected fields after loading with `{"llama_server_n_ctx": 8192}`. The configured context stays at 4096.
 
 ```json
 {
-  "name": "google_gemma-4-E2B-it-Q8_0-gguf",
-  "resolved_backend": "llama_cpp",
+  "name": "gemma-4-26b-a4b-it-ud-q5ks-llama-server",
+  "resolved_backend": "llama_server",
   "configured_enabled": false,
   "runtime_state": "loaded",
   "is_loaded": true,
-  "replicas": 3,
-  "replica_max": 4,
-  "loaded_replicas": 3,
-  "inflight_requests": 0,
-  "queue_depth": 0,
-  "runtime_inflight": 0,
+  "replicas": 1,
+  "replica_max": 1,
+  "loaded_replicas": 1,
   "configured_target_inflight": 1,
   "effective_target_inflight": 1,
-  "fairness": {
-    "rejected_per_key_limit": 0,
-    "rejected_executor_limit": 0,
-    "keys": []
-  },
-  "last_error": null,
-  "vram_estimate_mib": 12340,
-  "vram_estimate_replica_count": 3,
-  "vram_estimate_source": "observed_load_delta",
-  "load_constraints": {
-    "gguf_n_ctx": {
-      "kind": "integer",
-      "minimum": 1,
-      "step": 1
-    },
-    "gguf_flash_attn": {
-      "kind": "enum",
-      "default": "auto",
-      "allowed_values": ["on", "off", "auto"],
-      "examples": ["auto", "on", "off"]
-    },
-    "gguf_type_k": {
-      "kind": "string_or_null",
-      "format": "ggml_type_name",
-      "default": "f16",
-      "allowed_values": ["f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"],
-      "examples": ["f16", "q8_0", "q4_0"]
-    },
-    "gguf_type_v": {
-      "kind": "string_or_null",
-      "format": "ggml_type_name",
-      "default": "f16",
-      "allowed_values": ["f32", "f16", "bf16", "q8_0", "q4_0", "q4_1", "iq4_nl", "q5_0", "q5_1"],
-      "examples": ["f16", "q8_0", "q4_0"]
-    }
-  },
-  "load_recommendations": {
-    "gguf_cache_type_pairs": {
-      "kind": "pair_presets",
-      "fields": ["gguf_type_k", "gguf_type_v"],
-      "recommended_pairs": [
-        {
-          "label": "f16/f16",
-          "gguf_type_k": "f16",
-          "gguf_type_v": "f16"
-        },
-        {
-          "label": "q8_0/q8_0",
-          "gguf_type_k": "q8_0",
-          "gguf_type_v": "q8_0"
-        },
-        {
-          "label": "q4_0/q4_0",
-          "gguf_type_k": "q4_0",
-          "gguf_type_v": "q4_0"
-        }
-      ],
-      "notes": [
-        "Service-curated presets for GGUF cache types.",
-        "Prefer symmetric GGUF K/V pairs by default; asymmetric pairs may reduce or disable GPU offload in upstream llama.cpp."
-      ]
-    }
-  },
   "load_override": {
-    "gguf_n_ctx": 32768,
-    "gguf_flash_attn": "auto",
-    "gguf_type_k": "q8_0",
-    "gguf_type_v": "q4_0"
-  },
-  "capabilities": {
-    "modalities": ["text"],
-    "file_inputs": false,
-    "multi_turn": true,
-    "ordered_system_messages": false,
-    "tool_calling": false,
-    "tool_loop_reasoning": "always",
-    "thinking_modes": ["default", "enabled", "disabled"],
-    "reasoning_efforts": [],
-    "reasoning_default": null,
-    "max_output_tokens": 4096,
-    "thinking_token_budget": null,
-    "response_formats": ["text"]
+    "llama_server_n_ctx": 8192
   },
   "definition": {
-    "model_path": "/home/gunnar/models/google_gemma-4-E2B-it-Q8_0/google_gemma-4-E2B-it-Q8_0.gguf",
-    "backend": "llama_cpp",
-    "prompt_format": "gemma4_template",
-    "enable_thinking": null,
-    "tool_loop_reasoning": "always",
+    "backend": "llama_server",
     "enabled": false,
-    "replicas": 3,
-    "replica_max": 4,
-    "target_inflight": 1,
-    "gguf_n_gpu_layers": -1,
-    "gguf_n_ctx": 4096,
-    "gguf_flash_attn": "auto",
-    "gguf_type_k": null,
-    "gguf_type_v": null
+    "llama_server_n_ctx": 4096
   }
 }
 ```
@@ -1223,8 +924,8 @@ Notes:
 
 | HTTP status | Cause | Example |
 | --- | --- | --- |
-| 422 | The request contains an unknown field or a value outside the schema. The handler never runs. | A retired `exllama_cache_size` field, `target_inflight: 0` or `llama_server_spec_draft_n_max: 7`. |
-| 400 `invalid_load_request` | A known option is invalid for this backend or conflicts with the runtime rules. | `llama_server_n_ctx` on a `vllm_serve` model, an invalid GGUF cache type, or overrides on an already loaded model. |
+| 422 | The request contains an unknown field or a value outside the schema. The handler never runs. | A retired `gguf_n_ctx` or `exllama_cache_size` field, `target_inflight: 0` or `llama_server_spec_draft_n_max: 7`. |
+| 400 `invalid_load_request` | A known option is invalid for this backend or conflicts with the runtime rules. | `llama_server_n_ctx` on a `vllm_serve` model or overrides on an already loaded model. |
 | 409 | The requested operation conflicts with a state transition. | Loading a model while it is unloading. |
 
 One invalid option rejects the entire request, including any valid options.
@@ -1246,41 +947,25 @@ Rules:
 - new inference requests are rejected once `unloading` starts
 - in-flight requests are allowed to finish before resources are released
 
-Selected fields from an unloaded response; the complete object has the same
-`AdminModelEntry` shape as an item returned by `GET /v1/admin/models`:
+Selected fields after unloading the same model. The context override has expired.
 
 ```json
 {
-  "name": "google_gemma-4-E2B-it-Q8_0-gguf",
-  "resolved_backend": "llama_cpp",
+  "name": "gemma-4-26b-a4b-it-ud-q5ks-llama-server",
+  "resolved_backend": "llama_server",
   "configured_enabled": false,
   "runtime_state": "unloaded",
   "is_loaded": false,
-  "replicas": 3,
-  "replica_max": 4,
+  "replicas": 1,
+  "replica_max": 1,
   "loaded_replicas": 0,
-  "inflight_requests": 0,
-  "queue_depth": 0,
-  "runtime_inflight": 0,
   "configured_target_inflight": 1,
   "effective_target_inflight": 1,
-  "fairness": {
-    "rejected_per_key_limit": 0,
-    "rejected_executor_limit": 0,
-    "keys": []
-  },
-  "last_error": null,
-  "vram_estimate_mib": 12340,
-  "vram_estimate_replica_count": 4,
-  "vram_estimate_source": "observed_load_delta",
+  "load_override": {},
   "definition": {
-    "model_path": "/home/gunnar/models/google_gemma-4-E2B-it-Q8_0/google_gemma-4-E2B-it-Q8_0.gguf",
-    "backend": "llama_cpp",
-    "prompt_format": "gemma4_template",
+    "backend": "llama_server",
     "enabled": false,
-    "replicas": 3,
-    "replica_max": 4,
-    "target_inflight": 1
+    "llama_server_n_ctx": 4096
   }
 }
 ```

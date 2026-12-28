@@ -34,8 +34,7 @@ how much work may wait in a queue.
 - [Runtime Model](#runtime-model)
 - [Configuration](#configuration)
 - [Client Fairness](#client-fairness)
-- [In-process Backends](#in-process-backends) — llama_cpp, vLLM
-  - [llama_cpp (in-process GGUF)](#llama_cpp-in-process-gguf)
+- [In-process Backends](#in-process-backends) — vLLM
   - [vLLM](#vllm)
 - [Pool-managed Backends](#pool-managed-backends) — llama_server, vllm_serve, trtllm_serve, sglang_serve
   - [llama_server](#llama_server)
@@ -64,7 +63,7 @@ how much work may wait in a queue.
 ## What It Does
 
 - exposes one inference API for multiple model runtimes
-- supports local `llama_cpp`/GGUF, managed native `llama-server`, in-process vLLM, managed `vllm serve`, and managed TensorRT-LLM backends
+- supports GGUF through managed `llama-server`, in-process vLLM, managed `vllm serve`, and managed TensorRT-LLM backends
 - calls remote OpenAI-compatible models only when a request explicitly allows remote execution
 - accepts text input everywhere, image and audio input on models that advertise those capabilities, and document files on explicitly configured remote models
 - supports single-turn `input` requests and backend-dependent multi-turn `messages` requests
@@ -105,7 +104,6 @@ The names above describe the local project family. This repo should remain usabl
 | `app/engine/router.py` | Runtime registry, load/unload orchestration, scheduler integration, admin payloads. |
 | `app/engine/scheduler.py` | Per-model weighted fairness queues, target-inflight scheduling, and replica dispatch. |
 | `app/engine/common.py` | Shared backend metadata, capability helpers, stop strings, GPU memory helpers. |
-| `app/engine/llama_cpp.py` | In-process llama.cpp GGUF adapter. |
 | `app/engine/llama_server.py` | Managed native `llama-server` subprocess adapter. |
 | `app/engine/vllm.py` | In-process vLLM adapter. |
 | `app/engine/vllm_serve.py` | Managed `vllm serve` subprocess adapter. |
@@ -135,7 +133,7 @@ At runtime:
 
 A runtime model currently runs in one of three different shapes:
 
-- in-process Python runtimes: `llama_cpp`/GGUF, vLLM
+- in-process Python runtime for vLLM
 - managed local subprocess runtimes: `llama_server`, `vllm_serve`, `trtllm_serve`, `sglang_serve`
 - remote upstream API runtimes: `openai_remote`, `anthropic_remote`
 
@@ -159,11 +157,15 @@ errors.
 
 ## Inference Example
 
+For translation, put the text in `input` and the translation instructions in
+`instructions`. The retired fields `source_lang_code` and `target_lang_code`
+each cause HTTP 422 before inference.
+
 Request:
 
 ```json
 {
-  "model": "google_gemma-4-26B-A4B-it-Q4_K_M-gguf",
+  "model": "gemma-4-26b-a4b-it-ud-q5ks-llama-server",
   "input": "The weather is pleasant today, and I would like to take a walk in the park after lunch.",
   "instructions": "Translate to Dutch. Return only the translation.",
   "fairness_key": "workbench",
@@ -184,7 +186,7 @@ Response:
 {
   "id": "resp_123",
   "object": "response",
-  "model": "google_gemma-4-26B-A4B-it-Q4_K_M-gguf",
+  "model": "gemma-4-26b-a4b-it-ud-q5ks-llama-server",
   "output": [
     {
       "type": "output_text",
@@ -271,9 +273,7 @@ A remote provider may still bill for submitted work.
 | `messages` | `array` | conditional | none | Multi-turn conversation. The final message has role `user` or, for tool-enabled streaming models, `tool`. See `capabilities.multi_turn`. |
 | `tools` | `array` | no | `[]` | Function definitions for native SSE. Requires `stream: true` and `capabilities.tool_calling`. |
 | `parallel_tool_calls` | `boolean` | no | `false` | Set to `true` to allow more than one call per response when `tools` is set. |
-| `instructions` | `string \| null` | no | `null` | System prompt or high-level guidance. Without it, or when empty, `vllm_serve`, `llama_server`, `sglang_serve`, `trtllm_serve`, `openai_remote` and `anthropic_remote` send no system prompt; the in-process backends (`vllm`, `llama_cpp`) send a fixed one, and a model's chat template may add its own default. Omit for `translategemma_template`. |
-| `source_lang_code` | `string \| null` | no | `null` | Source language for translation models. For `translategemma_template`, omit it or use `"auto"`/`"mixed"` to translate mixed-source input. |
-| `target_lang_code` | `string \| null` | no | `null` | Required for `prompt_format: "translategemma_template"`. |
+| `instructions` | `string \| null` | no | `null` | System prompt or high-level guidance. When omitted or empty, only in-process `vllm` supplies a fixed system prompt. A model template can add its own default. |
 | `allow_remote` | `boolean` | no | `false` | Must be `true` for all remote models. |
 | `fairness_key` | `string \| null` | no | `null` | Stable client or work-category name. It is trimmed and limited to 128 characters. Requests without a key share one queue. |
 | `prompt_cache_key` | `string \| null` | no | `null` | Stable conversation or task key used as a remote prompt-cache hint. It is forwarded only when the selected remote model opts in. It does not replace `messages`. |
@@ -300,7 +300,7 @@ Supported `decoding` fields:
 | Field | Type | Notes |
 | --- | --- | --- |
 | `use_recommended` | `bool` | Use the model's [sampling profile](docs/runtime-admin-api.md#model-specific-sampling) for the selected thinking level. Defaults to `false`. Supported by `vllm_serve` and `openai_remote`. |
-| `top_k` | `int` | Used by `llama_cpp`, `trtllm_serve`, `sglang_serve`, vLLM, and `vllm_serve`. Ignored by `llama_server` and `anthropic_remote`. See below for `openai_remote`. |
+| `top_k` | `int` | Used by `trtllm_serve`, `sglang_serve`, vLLM, and `vllm_serve`. Ignored by `llama_server` and `anthropic_remote`. See below for `openai_remote`. |
 | `top_p` | `float` | Sampling control where supported. |
 | `min_p` | `float` | Minimum probability relative to the most likely token, from 0 to 1. Supported only by `vllm_serve`. |
 | `temperature` | `float` | Sampling control where supported. |
@@ -403,7 +403,6 @@ Important behavior:
 - Models without configured file support reject file content with `file_input_unsupported`.
 - `llama_server`, vLLM, `vllm_serve`, `trtllm_serve`, `sglang_serve`, and remote OpenAI-compatible vision models are the current intended vision paths.
 - `vllm_serve` is the supported local audio path; clients should send audio only when the model advertises that modality.
-- In-process GGUF via `llama-cpp-python` remains text-only.
 - A text-only content array is accepted by text backends and concatenated into one prompt.
 
 ## Multi-turn Conversations
@@ -445,7 +444,6 @@ Current support:
 - `sglang_serve`: multi-turn text and image, depending on model capabilities.
 - `vllm`: multi-turn text and image, depending on model capabilities.
 - `vllm_serve`: multi-turn text, image, and audio, depending on model capabilities.
-- `llama_cpp`: text-only multi-turn for selected prompt formats: `generic`, `mistral_template`, `qwen3_template`, and `gemma4_template`.
 
 ## Tool calling
 
@@ -540,7 +538,6 @@ Common model fields:
 
 Backends add their own fields:
 
-- `llama_cpp`/GGUF in-process: `gguf_n_gpu_layers`, `gguf_n_ctx`, `gguf_flash_attn`, `gguf_type_k`, `gguf_type_v`
 - `llama_server`: binary, host, port, library path, context, GPU layers, flash attention, `mmproj`, image token budget, MTP/speculative decoding, reasoning, and extra native args
 - vLLM: model id/path, dtype, KV cache, model length, tensor parallelism, multimodal limits, processor kwargs, speculative decoding
 - `vllm_serve`: the same vLLM model/runtime fields plus binary path, host, port, library path, environment, API key, timeout, and extra CLI args; `thinking_token_budget_max` advertises a Gemma4 thinking budget sent as vLLM's top-level `thinking_token_budget` request field and requires `--reasoning-parser`; `reasoning_efforts` must use vLLM's `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max` values
@@ -578,31 +575,6 @@ native concurrency limit. It maps to llama-server `--parallel`, vLLM
 ![A model's expanded detail panel in the Workbench, exposing runtime load overrides such as max model length, KV cache size and dtype, max image pixels, and speculative-decoding settings before the model is loaded](docs/images/wb-llm-pool-models-detail.png)
 
 *Setting runtime load overrides for a model in the Workbench before loading it.*
-
-TranslateGemma request example:
-
-```json
-{
-  "model": "translategemma-12b-it-q5-k-m-gguf",
-  "input": "Ach, hij is gewoon een ouwe brombeer, maar hij bedoelt het goed.",
-  "source_lang_code": "nl",
-  "target_lang_code": "en"
-}
-```
-
-For known-source `prompt_format: "translategemma_template"` requests, put the source text in `input`, include `source_lang_code` and `target_lang_code`, and omit `instructions`.
-
-TranslateGemma mixed-source request example:
-
-```json
-{
-  "model": "translategemma-12b-it-q5-k-m-gguf",
-  "input": "1. De vergadering is verplaatst.\n2. La réunion a été déplacée.\n3. Die Besprechung wurde verschoben.",
-  "target_lang_code": "en"
-}
-```
-
-For mixed-source TranslateGemma input, omit `source_lang_code` or set it to `"auto"` or `"mixed"`. The service keeps the official TranslateGemma structured request format, uses a valid internal source-language fallback, and prepends a short instruction asking the model to detect each segment's source language. This is intended for text that may contain multiple source languages in one request; it is not a separate raw Gemma prompt/tokenizer path.
 
 ## Client Fairness
 
@@ -684,39 +656,7 @@ details and limitations.
 
 ## In-process Backends
 
-These backends run inside the `llm-pool` Python process: `llama_cpp`/GGUF and vLLM. Because they share one interpreter, they share one dependency environment: every in-process backend must run on a single set of library versions (PyTorch, CUDA, numpy) that works for all of them. Upgrading one can constrain or break the others. When a backend needs a heavier or conflicting stack, run it as a pool-managed subprocess instead.
-
-Load and unload follow in-process object lifecycle; VRAM is released by Python object cleanup rather than by process exit.
-
-### llama_cpp (in-process GGUF)
-
-The `llama_cpp` backend runs GGUF models in-process through `llama-cpp-python`. It supports text-only multi-turn for selected prompt formats (`generic`, `mistral_template`, `qwen3_template`, `gemma4_template`) and does not accept image input. For GGUF vision, use the pool-managed `llama_server` backend instead.
-
-Example:
-
-```json
-{
-  "engine": {
-    "models": {
-      "some-gguf-model": {
-        "backend": "llama_cpp",
-        "model_path": "/models/some-model.gguf",
-        "prompt_format": "gemma4_template",
-        "gguf_n_gpu_layers": -1,
-        "gguf_n_ctx": 4096,
-        "gguf_flash_attn": "auto",
-        "enabled": false
-      }
-    }
-  }
-}
-```
-
-Notes:
-
-- `gguf_n_gpu_layers` offloads layers to GPU; `-1` offloads all.
-- `gguf_n_ctx` sets the context window.
-- `gguf_flash_attn`, `gguf_type_k`, and `gguf_type_v` tune flash attention and KV cache types.
+In-process vLLM shares Python, PyTorch and CUDA libraries with the API. To use a separate environment, configure [`vllm_serve`](#vllm_serve).
 
 ### vLLM
 
@@ -1318,7 +1258,6 @@ python -m uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8011
 
 Heavy backend dependencies are loaded lazily. Install the dependencies for the backends you intend to run:
 
-- `llama-cpp-python` for in-process `llama_cpp`
 - a native `llama-server` binary for `llama_server`
 - vLLM and its CUDA/PyTorch stack for `vllm`
 - a `vllm` executable and matching CUDA/PyTorch environment for `vllm_serve`
@@ -1366,7 +1305,6 @@ See [deploy/systemd/README.md](deploy/systemd/README.md).
 - Uvicorn
 - Pydantic
 - PyTorch
-- llama-cpp-python
 - llama.cpp
 - NVIDIA TensorRT-LLM
 - vLLM

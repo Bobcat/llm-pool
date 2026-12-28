@@ -421,7 +421,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(payload["object"], "response")
         self.assertEqual(payload["model"], "test-model")
         self.assertEqual(payload["output"][0]["type"], "output_text")
-        self.assertIn("Hello world", payload["output_text"])
+        self.assertEqual(payload["output_text"], "[instructions=Translate to Dutch.] Hello world")
         self.assertIn("metrics", payload)
         self.assertIn("engine_queue_wait_ms", payload["metrics"])
         self.assertIn("backend_inference_wall_ms", payload["metrics"])
@@ -541,6 +541,31 @@ class ApiTests(unittest.TestCase):
                 "message": "remote execution is not allowed for this request",
             },
         )
+
+    def test_retired_translation_fields_are_rejected_before_dispatch(self) -> None:
+        from app.engine import ModelRouterEngine
+
+        with (
+            self._create_client() as client,
+            mock.patch.object(ModelRouterEngine, "complete") as complete,
+            mock.patch.object(ModelRouterEngine, "stream") as stream,
+        ):
+            for fields in (
+                {"source_lang_code": "en"},
+                {"target_lang_code": "nl"},
+                {"source_lang_code": None},
+                {"target_lang_code": None},
+                {"source_lang_code": "en", "target_lang_code": "nl"},
+            ):
+                for streaming in (False, True):
+                    with self.subTest(fields=fields, streaming=streaming):
+                        response = client.post("/v1/responses", json={
+                            "model": "test-model", "input": "Hello", "stream": streaming, **fields,
+                        })
+                        self.assertEqual(response.status_code, 422, response.text)
+                        self.assertIn(next(iter(fields)), response.json()["detail"][0]["msg"])
+            complete.assert_not_called()
+            stream.assert_not_called()
 
     def test_beam_size_is_rejected_before_dispatch(self) -> None:
         from app.engine import ModelRouterEngine
@@ -1030,7 +1055,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(enabled_model["definition"]["model_path"], "/tmp/test-model")
         self.assertTrue(enabled_model["definition"]["enabled"])
         self.assertNotIn("exllama_cache_size", enabled_model["definition"])
-        self.assertNotIn("gguf_n_ctx", enabled_model["definition"])
+        self.assertNotIn("llama_server_n_ctx", enabled_model["definition"])
 
         disabled_model = payload["models"][1]
         self.assertEqual(disabled_model["name"], "disabled-model")
@@ -1062,7 +1087,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(disabled_model["definition"]["model_path"], "/tmp/disabled-model")
         self.assertFalse(disabled_model["definition"]["enabled"])
         self.assertNotIn("exllama_cache_size", disabled_model["definition"])
-        self.assertNotIn("gguf_n_ctx", disabled_model["definition"])
+        self.assertNotIn("llama_server_n_ctx", disabled_model["definition"])
 
     def test_admin_settings_reload_updates_unloaded_model_catalog(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -1641,192 +1666,29 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(models["disabled-model"]["runtime_state"], "loaded")
 
     def test_load_model_endpoint_forwards_optional_load_overrides(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            settings_path = Path(tmpdir) / "settings.json"
-            settings_path.write_text(
-                (
-                    "{\n"
-                    '  "engine": {\n'
-                    '    "backend": "llama_cpp",\n'
-                    '    "models": {\n'
-                    '      "gguf-model": {"model_path": "/tmp/test.gguf", "enabled": false, "backend": "llama_cpp"}\n'
-                    "    }\n"
-                    "  }\n"
-                    "}\n"
-                ),
-                encoding="utf-8",
-            )
-            previous = os.environ.get("LLM_POOL_SETTINGS_PATH")
-            os.environ["LLM_POOL_SETTINGS_PATH"] = str(settings_path)
-            try:
-                sys.modules.pop("app.main", None)
-                main = importlib.import_module("app.main")
-                captured: dict[str, object] = {}
+        from app.engine import LlamaServerEngine
 
-                class FakeEngine:
-                    def admin_models_payload(self) -> dict[str, object]:
-                        return {"models": []}
-
-                    def admin_gpu_memory_payload(self) -> dict[str, object]:
-                        return {"gpus": [], "models": [], "error": None}
-
-                    def load_model(self, model_name: str, load_request=None) -> dict[str, object]:
-                        captured["model_name"] = model_name
-                        captured["load_request"] = load_request
-                        return {
-                            "name": model_name,
-                            "resolved_backend": "llama_cpp",
-                            "configured_enabled": False,
-                            "runtime_state": "loaded",
-                            "is_loaded": True,
-                            "replicas": 2,
-                            "replica_max": 3,
-                            "loaded_replicas": 2,
-                            "inflight_requests": 0,
-                            "queue_depth": 0,
-                            "runtime_inflight": 0,
-                            "configured_target_inflight": 1,
-                            "effective_target_inflight": 1,
-                            "last_error": None,
-                            "vram_estimate_mib": None,
-                            "vram_estimate_source": "unavailable",
-                            "load_constraints": {
-                                "gguf_n_ctx": {"kind": "integer", "minimum": 1, "step": 1},
-                                "gguf_flash_attn": {
-                                    "kind": "enum",
-                                    "default": "auto",
-                                    "allowed_values": ["on", "off", "auto"],
-                                    "examples": ["auto", "on", "off"],
-                                },
-                                "gguf_type_k": {
-                                    "kind": "string_or_null",
-                                    "format": "ggml_type_name",
-                                    "default": "f16",
-                                    "allowed_values": [
-                                        "f32",
-                                        "f16",
-                                        "bf16",
-                                        "q8_0",
-                                        "q4_0",
-                                        "q4_1",
-                                        "iq4_nl",
-                                        "q5_0",
-                                        "q5_1",
-                                    ],
-                                    "examples": ["f16", "q8_0", "q4_0"],
-                                },
-                                "gguf_type_v": {
-                                    "kind": "string_or_null",
-                                    "format": "ggml_type_name",
-                                    "default": "f16",
-                                    "allowed_values": [
-                                        "f32",
-                                        "f16",
-                                        "bf16",
-                                        "q8_0",
-                                        "q4_0",
-                                        "q4_1",
-                                        "iq4_nl",
-                                        "q5_0",
-                                        "q5_1",
-                                    ],
-                                    "examples": ["f16", "q8_0", "q4_0"],
-                                },
-                            },
-                            "load_recommendations": {
-                                "gguf_cache_type_pairs": {
-                                    "kind": "pair_presets",
-                                    "fields": ["gguf_type_k", "gguf_type_v"],
-                                    "recommended_pairs": [
-                                        {
-                                            "label": "f16/f16",
-                                            "gguf_type_k": "f16",
-                                            "gguf_type_v": "f16",
-                                        },
-                                        {
-                                            "label": "q8_0/q8_0",
-                                            "gguf_type_k": "q8_0",
-                                            "gguf_type_v": "q8_0",
-                                        },
-                                        {
-                                            "label": "q4_0/q4_0",
-                                            "gguf_type_k": "q4_0",
-                                            "gguf_type_v": "q4_0",
-                                        },
-                                    ],
-                                    "notes": [
-                                        "Service-curated presets for GGUF cache types.",
-                                        "Prefer symmetric GGUF K/V pairs by default; asymmetric pairs may reduce or disable GPU offload in upstream llama.cpp.",
-                                    ],
-                                }
-                            },
-                            "load_override": {
-                                "target_inflight": 4,
-                                "gguf_n_ctx": 32768,
-                                "gguf_flash_attn": "auto",
-                                "gguf_type_k": "q8_0",
-                                "gguf_type_v": "q4_0",
-                            },
-                            "definition": {
-                                "model_path": "/tmp/test.gguf",
-                                "backend": "llama_cpp",
-                                "enabled": False,
-                                "gguf_n_ctx": 4096,
-                                "gguf_flash_attn": "auto",
-                                "gguf_n_gpu_layers": -1,
-                                "gguf_type_k": None,
-                                "gguf_type_v": None,
-                            },
-                        }
-
-                    def unload_model(self, model_name: str) -> dict[str, object]:
-                        del model_name
-                        raise AssertionError("unload_model should not be called in this test")
-
-                    def complete(self, request):
-                        del request
-                        raise AssertionError("complete should not be called in this test")
-
-                with mock.patch.object(main, "build_engine", return_value=FakeEngine()):
-                    app = main.create_app(settings_path)
-            finally:
-                if previous is None:
-                    os.environ.pop("LLM_POOL_SETTINGS_PATH", None)
-                else:
-                    os.environ["LLM_POOL_SETTINGS_PATH"] = previous
-
-        client = TestClient(app)
-        response = client.post(
-            "/v1/admin/models/gguf-model/load",
-            json={
-                "replicas": 2,
-                "target_inflight": 4,
-                "gguf_n_ctx": 32768,
-                "gguf_flash_attn": "auto",
-                "gguf_type_k": "q8_0",
-                "gguf_type_v": "q4_0",
-            },
-        )
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(captured["model_name"], "gguf-model")
-        self.assertEqual(captured["load_request"].replicas, 2)
-        self.assertEqual(captured["load_request"].target_inflight, 4)
-        self.assertEqual(captured["load_request"].gguf_n_ctx, 32768)
-        self.assertEqual(captured["load_request"].gguf_flash_attn, "auto")
-        self.assertEqual(captured["load_request"].gguf_type_k, "q8_0")
-        self.assertEqual(captured["load_request"].gguf_type_v, "q4_0")
-        self.assertEqual(response.json()["loaded_replicas"], 2)
-        self.assertEqual(
-            response.json()["load_override"],
-            {
-                "target_inflight": 4,
-                "gguf_n_ctx": 32768,
-                "gguf_flash_attn": "auto",
-                "gguf_type_k": "q8_0",
-                "gguf_type_v": "q4_0",
-            },
-        )
+        model = {"backend": "llama_server", "model_path": "/tmp/test.gguf", "enabled": False, "replica_max": 2}
+        settings = json.dumps({"engine": {"models": {"local": model}}})
+        overrides = {"target_inflight": 4, "llama_server_n_ctx": 32768}
+        runtimes = [mock.Mock(spec=["close"]), mock.Mock(spec=["close"])]
+        with (
+            mock.patch.object(LlamaServerEngine, "_build_runtime", side_effect=runtimes) as build,
+            mock.patch("app.engine.router._query_primary_gpu_used_mib", return_value=None),
+            mock.patch("app.engine.router._empty_cuda_allocator_cache"),
+            self._create_client(settings) as client,
+        ):
+            response = client.post("/v1/admin/models/local/load", json={"replicas": 2, **overrides})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["loaded_replicas"], 2)
+            self.assertEqual(response.json()["load_override"], overrides)
+            self.assertEqual([call.args[0] for call in build.call_args_list], ["local#1", "local#2"])
+            for call in build.call_args_list:
+                self.assertEqual(call.args[1].target_inflight, 4)
+                self.assertEqual(call.args[1].llama_server_n_ctx, 32768)
+            self.assertEqual(client.post("/v1/admin/models/local/unload").status_code, 200)
+            for runtime in runtimes:
+                runtime.close.assert_called_once()
 
     def test_load_model_endpoint_rejects_unknown_model(self) -> None:
         client = self._create_client()
@@ -1905,6 +1767,10 @@ class ApiTests(unittest.TestCase):
                 ("exllama_cache_k_bits", 8),
                 ("exllama_cache_v_bits", 4),
                 ("exllama_max_rq_tokens", 2048),
+                ("gguf_n_ctx", 32768),
+                ("gguf_flash_attn", "auto"),
+                ("gguf_type_k", "q8_0"),
+                ("gguf_type_v", None),
                 ("unknown_option", 1),
             ):
                 for options in ({field: value}, {field: value, "replicas": 1}):

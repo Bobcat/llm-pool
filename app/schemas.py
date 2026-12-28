@@ -165,17 +165,6 @@ class ResponseRequest(BaseModel):
         description="Allow a vllm_serve model to return multiple tool calls in one response.",
     )
     fairness_key: str | None = Field(default=None, max_length=128)
-    source_lang_code: str | None = Field(
-        default=None,
-        description=(
-            "Source language code for translation models. For llama_cpp TranslateGemma, "
-            "omit this field or use 'auto'/'mixed' to request mixed-source detection."
-        ),
-    )
-    target_lang_code: str | None = Field(
-        default=None,
-        description="Target language code for translation models.",
-    )
     allow_remote: bool = False
     prompt_cache_key: str | None = Field(default=None, min_length=1)
     stream: bool = False
@@ -199,6 +188,15 @@ class ResponseRequest(BaseModel):
         ),
     )
     decoding: DecodingParams = Field(default_factory=DecodingParams)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_translation_fields(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            for field in ("source_lang_code", "target_lang_code"):
+                if field in data:
+                    raise ValueError(f"{field} is no longer supported")
+        return data
 
     @field_validator("mm_processor_kwargs", mode="before")
     @classmethod
@@ -365,10 +363,6 @@ class AdminLoadRequest(BaseModel):
 
     replicas: int | None = Field(default=None, ge=1)
     target_inflight: int | None = Field(default=None, ge=1)
-    gguf_n_ctx: int | None = Field(default=None, ge=1)
-    gguf_flash_attn: str | None = None
-    gguf_type_k: str | None = None
-    gguf_type_v: str | None = None
     vllm_max_model_len: int | None = Field(default=None, ge=256)
     vllm_kv_cache_dtype: str | None = None
     vllm_kv_cache_memory_bytes: int | None = Field(default=None, ge=1)
