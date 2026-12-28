@@ -160,9 +160,9 @@ Vul na goedkeuring van een fase de nieuwe totalen in met de nettoverandering sin
 | 2 · ExLlamaV3 | 10.178 (−513) | 11.114 (−370) | [`b10361d`](https://github.com/Bobcat/llm-pool/commit/b10361d836da76d4c997dd09a08e75a183d5ead2) |
 | 3 · llama_cpp | 9.410 (−768) | 10.033 (−1.081) | [`0ebb211`](https://github.com/Bobcat/llm-pool/commit/0ebb211dcc3091def11d1bbbd961a06b96285fa6) |
 | 4 · vLLM en gedeelde code | 8.684 (−726) | 9.581 (−452) | [`419894a`](https://github.com/Bobcat/llm-pool/commit/419894aa5f19d5f2cbb0ec99fd44f41224907ad1) |
-| 5 · Ingebruikname | | | |
-| 6 · Modelbestanden | | | |
-| 7 · Python-omgeving | | | |
+| 5 · Ingebruikname | 8.688 (+4) | 9.617 (+36) | [`310e4aa`](https://github.com/Bobcat/llm-pool/commit/310e4aa954aabc25dfddd1623b6e76dbc57e1e12) met de wijziging uit [`05370cd`](https://github.com/Bobcat/llm-pool/commit/05370cd1d4ad629b9350ad4591ab7ea9869a69cd) |
+| 6 · Modelbestanden | 8.688 (0) | 9.617 (0) | Dezelfde code als fase 5 |
+| 7 · Python-omgeving | 8.688 (0) | 9.617 (0) | Dezelfde code als fase 5 |
 
 **Fase 0.** Op `958b2bd` slaagden alle 349 tests, waaronder 42 API-tests. Er zijn geen tests overgeslagen. De basiscatalogus bevatte 30 profielen en de samengevoegde catalogus 35. Alleen `phi-4-ct2-int8` erfde de standaardbackend. De lokale configuratie bevatte geen override voor dat profiel. De meting omvat geen laadproeven met echte modellen.
 
@@ -193,3 +193,33 @@ De basiscatalogus telt 19 profielen. De samengevoegde testcatalogus telt 22, waa
 De service kromp in deze fase 9 regels minder dan de kleinste geraamde afname. Een deel van de gedeelde opruimcode verviel al in fase 2 en 3. De afname van de testcode valt binnen de raming.
 
 **Totaal na fase 4.** De service kromp met 2.379 regels (21,5%) en de tests met 2.308 regels (19,4%). De afname van de servicecode valt binnen de oorspronkelijke raming. De tests krompen 138 regels meer dan de grootste geraamde afname, vooral door hergebruik van de stub en de beheerde adapters in router- en API-tests.
+
+**Fase 5 · 28 december 2026.** De productieversie combineert de goedgekeurde versie van [PR #22](https://github.com/Bobcat/llm-pool/pull/22) met de wijziging voor `tool_choice` uit [PR #18](https://github.com/Bobcat/llm-pool/pull/18). De tabel telt de code die daadwerkelijk draait. De vier extra serviceregels en 36 extra testregels komen volledig uit #18. De ingebruikname zelf voegde geen Python-code toe. Ten opzichte van de vorige productieversie scheelt de migratie nog steeds 2.379 serviceregels en 2.308 testregels.
+
+De combinatie doorstond alle 290 tests, waarvan 46 API-tests. Er zijn geen tests overgeslagen en er waren geen importpogingen voor lokale inferentiepakketten. De praktijktests draaiden na de wissel op de productiepoort. Van de 22 profielen startten er drie automatisch. Na het laden van Glimmer 1.5 en MinerU waren dezelfde vijf modellen beschikbaar als vóór de wissel, met dezelfde replica’s en laadopties.
+
+OmniChat voltooide met lokale Gemma een toollus en sloot de tools voor het eindantwoord. Translation Services vertaalde een Engelse zin naar het Nederlands via `generic`. Na het afbreken van een stream kwam de capaciteit vrij en slaagde de volgende aanvraag. Het beheerde GGUF-profiel met 8.192 contexttokens en draftmodel, PaddleOCR en MinerU lazen alle drie de regels van een synthetische pagina correct. Er is geen externe provider aangeroepen.
+
+**Fase 6 · 28 december 2026.** De vrije ruimte steeg van 591,12 naar 705,69 GB. De gemeten toename was 114.577.702.912 bytes (114,58 GB of 106,71 GiB). De elf verwijderde checkpoints waren de acht GGUF-modellen, Phi-4 CT2, Gemma EXL3 en JoyCaption. Voor de 47 bijbehorende bestanden zijn het oorspronkelijke pad, de bereikbare bronrevisie en de SHA-256-checksum lokaal vastgelegd en gecontroleerd.
+
+De gedeelde NVIDIA- en Red Hat-checkpoints en het beheerde GGUF-profiel zijn behouden. De pool bleef draaien met 22 profielen en dezelfde vijf geladen modellen. Alle 43 gecontroleerde absolute paden bestonden nog. Gemma, MinerU en Glimmer 1.5 beantwoordden na afloop lokale testaanvragen.
+
+De gedeelde caches zijn alleen onderzocht. Volgens de proefcontrole van Hugging Face zou het opruimen van ongebruikte revisies slechts 15,7 kB vrijmaken. Er waren geen onvolledige downloads. De map `~/.cache/llm-pool` bevat runtimes waar de productieconfiguratie naar verwijst. De Python-omgeving bleef ongewijzigd.
+
+**Fase 7 · 28 december 2026.** De productiepool draait met Python 3.12.3 uit `~/.local/share/llm-pool/service-venv`. De 14 servicepakketten besloegen na installatie 14,18 MB. Na de eerste start nam de omgeving inclusief Python-bytecode 18,93 MB in. De modelservers gebruiken hun eigen bestaande runtimes. Er is geen extra GPU-runtime geïnstalleerd.
+
+Beide Gemma 26B-basisprofielen gebruiken vLLM 0.35.0 met CUDA 13.2 en Marlin. Het GGUF-profiel gebruikt de CUDA 13-bibliotheken uit de bestaande vLLM 0.25-omgeving. MinerU en PaddleOCR hebben de oude projectomgeving niet meer in hun zoekpad. In beide testcatalogi stond automatisch laden uit. Red Hat en NVIDIA Gemma laadden, lazen de testpagina en ontlaadden met zowel de 19 basisprofielen als de 22 samengevoegde profielen. In de tweede catalogus slaagden ook GGUF met draftmodel en 8.192 contexttokens, MinerU en PaddleOCR.
+
+De eerste proef met Red Hat Gemma op vLLM 0.25.1 startte 16 CUDA-compilers tegelijk. Die gebruikten samen tot 49,9 GiB RAM. Tussen 12.59 en 13.02 uur raakte ook de swap vol en beëindigde de kernel processen van Chromium, ASR, TTS, beide vertaaldiensten en PipeWire. De getroffen diensten startten automatisch opnieuw. De netwerklog bevatte geen wifi-onderbreking.
+
+De unit en beide Gemma-basisprofielen geven Ninja nu standaard drie gelijktijdige bouwtaken, NVCC één thread per taak en TorchInductor twee compilatiethreads. Expliciete profielinstellingen gaan voor. De herproeven draaiden per model met een gezamenlijke grens van 16 GiB RAM, nul swap en drie CPU-kernen. De hoogste gemeten piek was 13,0 GiB inclusief bestandscache. Er trad geen nieuw geheugentekort op. De RAM- en CPU-grenzen golden alleen voor de proef.
+
+De aparte testomgeving met `httpx` doorstond alle 289 tests van fase 4 en alle 290 tests van de productieversie, telkens met 46 API-tests. Er waren geen overgeslagen tests en geen importpogingen voor lokale inferentiepakketten. De nieuwe unit startte met de verwachte drie profielen. Na het laden van Glimmer 1.5 en MinerU waren dezelfde vijf profielen actief met dezelfde replica’s en laadopties. De productie-unit piekte bij deze start op 42,75 GiB inclusief bestandscache. Bij de controle na het laden bestond circa 14,8 GiB uit anoniem geheugen en 27,0 GiB uit bestandsgeheugen. Het swapgebruik van de unit bleef nul.
+
+Bij NVIDIA Gemma met ingeschakelde denkmodus leidde een limiet van 160 uitvoertokens tot HTTP 502 omdat de modelserver geen antwoordtekst leverde. Met een ruimere limiet gebruikte dezelfde proef 180 tokens, waarvan 156 voor reasoning. Zonder denkmodus volstonden 22 tokens. De foutafhandeling van de pool is in deze fase niet gewijzigd.
+
+Van alle 193 oude Python-distributies zijn de versies vastgelegd. Voor 182 zijn de wheel-URL en SHA-256 bewaard. Van de overige elf zijn de geïnstalleerde bestanden en metadata gearchiveerd, inclusief de eigen CUDA-build van `llama-cpp-python` 0.3.20. Alle bestanden in het archief zijn op inhoud gecontroleerd. De herstelproef laadde de gearchiveerde `libllama` en `libggml-cuda` in een aparte omgeving en bevestigde GPU-ondersteuning. De overige 182 wheels zijn niet allemaal opnieuw geïnstalleerd.
+
+Na akkoord is de oude omgeving van 9.499.787.264 bytes verwijderd. De vrije ruimte steeg tijdens het verwijderen met 9.499.779.072 bytes. Na aftrek van de nieuwe serviceomgeving en 432,76 MB aan bewaarde herstel- en meetgegevens, waaronder het archief van 430,12 MB, bedraagt de **netto besparing 9,05 GB**. Deze berekening telt gedeelde compilatiecaches niet mee. De tijdelijke test- en herstelomgevingen zijn verwijderd. Na verwijdering slaagden de modelaanvragen, de OmniChat-toollus en de vertaling via Translation Services opnieuw.
+
+Tijdens de migratie draaide de pool vanuit de worktree `llm-pool-managed`. De unit in `main` start de pool vanuit de primaire checkout. Laat beide systemd-koppelingen, inclusief die in `default.target.wants`, verwijzen naar `deploy/systemd/llm-pool.service` in die checkout. Verwijder alleen de tijdelijke override `80-managed-backends.conf`. Behoud de geheugeninstellingen en `config/local.json`. Voer `systemctl --user daemon-reload` uit en controleer na de herstart de werkmap, de interpreter, alle 22 profielen en de vijf geladen modellen.
