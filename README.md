@@ -43,7 +43,6 @@ how much work may wait in a queue.
   - [Anthropic Messages API](#anthropic-messages-api)
   - [Remote prompt caching](#remote-prompt-caching)
   - [Remote file input](#remote-file-input)
-- [Replicas](#replicas)
 
 **Performance & Operations**
 
@@ -78,7 +77,7 @@ how much work may wait in a queue.
 - runtime configuration loading from `settings.json` plus optional local overrides
 - backend adapters
 - model load/unload lifecycle
-- scheduler and replica routing
+- per-model scheduling
 - admin metadata used by UI clients
 
 It does not own browser workflows, image generation, TTS, ASR, or persistent model-definition editing. Those are handled by sibling services or clients.
@@ -100,7 +99,7 @@ The names above describe the local project family. This repo should remain usabl
 | `app/schemas.py` | Request, response, admin, metrics, and capability schemas. |
 | `app/config.py` | Settings model, JSON loading, local override merge, and config coercion. |
 | `app/engine/router.py` | Runtime registry, load/unload orchestration, scheduler integration, admin payloads. |
-| `app/engine/scheduler.py` | Per-model weighted fairness queues, target-inflight scheduling, and replica dispatch. |
+| `app/engine/scheduler.py` | Per-model queues, weighted client fairness, and concurrency limits. |
 | `app/engine/common.py` | Shared backend metadata, capability helpers and GPU memory helpers. |
 | `app/engine/llama_server.py` | Managed native `llama-server` subprocess adapter. |
 | `app/engine/vllm_serve.py` | Managed `vllm serve` subprocess adapter. |
@@ -128,7 +127,7 @@ At runtime:
 - a model must be known in the merged settings before the admin API can load it.
 - backend-specific load overrides are accepted for supported runtime knobs, but are temporary.
 
-The pool starts and stops a local server for each loaded replica using
+Each loaded model has one runtime. The pool starts and stops a local server for each model using
 `llama_server`, `vllm_serve`, `trtllm_serve` or `sglang_serve`. The server
 owns the model weights and GPU memory. The scheduler stays in the API process.
 
@@ -141,7 +140,7 @@ remote provider.
 | --- | --- |
 | `POST /v1/responses` | Run inference with per-model queueing and client fairness. `stream: false` returns one JSON envelope; `stream: true` returns Server-Sent Events. |
 | `GET /v1/models` | List currently loaded public model ids. |
-| `GET /v1/admin/models` | List all configured models plus runtime state, queue state, replica state, capabilities, load constraints, and model definition metadata. |
+| `GET /v1/admin/models` | List all configured models plus runtime state, queue state, capabilities, load constraints, and model definition metadata. |
 | `GET /v1/admin/gpu-memory` | Return current GPU memory usage and approximate per-model VRAM estimates. |
 | `POST /v1/admin/settings/reload` | Reread the merged model catalog and report whether service settings require a restart. |
 | `POST /v1/admin/models/{model_name}/load` | Load one configured model with optional temporary settings. |
@@ -540,8 +539,6 @@ Common model fields:
 - `tool_loop_reasoning`
 - `recommended_decoding`
 - `enabled`
-- `replicas`
-- `replica_max`
 - `target_inflight`
 - `modalities`
 
@@ -574,9 +571,10 @@ knobs before pressing load without editing config files. The live
 `load_constraints` object from `GET /v1/admin/models` defines the allowed fields
 and constraints.
 
-`replicas` is a common load setting. Managed local servers also accept
-`target_inflight`, which sets llm-pool admission and supplies the requested
-native concurrency limit. It maps to llama-server `--parallel`, vLLM
+`target_inflight` limits the number of requests the pool sends to a loaded
+model at once. A backend that handles one request at a time always has a
+limit of one. For managed servers, the pool also passes the limit to the
+server. It maps to llama-server `--parallel`, vLLM
 `--max-num-seqs`, TensorRT-LLM `max_batch_size`, and SGLang
 `--max-running-requests`. Overrides apply only to that load.
 
@@ -697,8 +695,6 @@ Example definition:
         "llama_server_spec_draft_p_min": 0.1,
         "llama_server_spec_draft_ngl": "-1",
         "llama_server_reasoning": "none",
-        "replicas": 1,
-        "replica_max": 1,
         "target_inflight": 1,
         "enabled": false
       }
@@ -910,7 +906,7 @@ Notes:
 
 - `trtllm_model` is the model id, local checkpoint path, or TensorRT engine path passed to `trtllm-serve`; `model_path` is not required.
 - `trtllm_serve_config_path` names a base YAML file. llm-pool merges effective load settings into a temporary YAML and passes that file as `--config`; the source file is unchanged. Explicit CLI arguments take precedence over YAML values.
-- The admin load body can override `replicas`, `target_inflight`, sequence length, absolute KV-cache bytes, scheduled-token budget, chunked prefill, and KV-cache dtype. The target model, executable, library paths, environment, base YAML, parser names, and extra CLI arguments stay in the model definition.
+- The admin load body can override `target_inflight`, sequence length, absolute KV-cache bytes, scheduled-token budget, chunked prefill, and KV-cache dtype. The target model, executable, library paths, environment, base YAML, parser names, and extra CLI arguments stay in the model definition.
 - TensorRT-LLM applies the lower of its absolute KV-cache byte limit and `free_gpu_memory_fraction`. Keep the fraction high enough to be a safety ceiling when the absolute value should control allocation.
 - `target_inflight` also sets TensorRT-LLM `max_batch_size`. The token and KV-cache limits still determine whether that many requests fit at once.
 - Do not set `max_batch_size` in the base YAML or extra CLI arguments; `target_inflight` owns it.
@@ -1107,17 +1103,6 @@ An “OpenAI-compatible” API does not necessarily support Chat Completions fil
 | `files_extract` | The file is uploaded, extracted through the provider's Files API, and added to Chat Completions as provider-formatted text. `remote_file_purpose` is required. |
 
 This adapter does not parse PDF, DOCX, or other documents locally and does not silently fall back to a different route. Supported file types, size limits, retention behavior, and extraction quality remain provider-specific. The current `openai_remote` adapter uses Chat Completions; it does not call the Responses API.
-
-## Replicas
-
-- clients send only the public model id from config
-- a public model id may map to multiple identical loaded runtime replicas
-- `/v1/models` returns public model ids, not internal replica ids
-- `/v1/admin/models` returns one aggregate row per public model id
-- `replicas` is the default loaded replica count
-- `replica_max` is the maximum allowed replica count
-- replicas are for identical runtime instances only
-- different context sizes, cache settings, quantizations, or backend flags should use different model ids
 
 ## Timing Metrics
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import CancelledError
+from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import threading
 import time
@@ -60,21 +61,27 @@ class ModelRouterEngineTests(unittest.TestCase):
             ),
         )
 
+        dispatched = []
+
         class FakeLlamaServerEngine:
             def __init__(self, scoped_settings):
                 self._models = {name: object() for name in scoped_settings.engine.models}
 
             def complete(self, request: ResponseRequest) -> EngineResult:
+                dispatched.append(request)
                 return EngineResult(text=f"server:{request.model}")
 
         with mock.patch.object(engine_module, "LlamaServerEngine", FakeLlamaServerEngine):
             engine = ModelRouterEngine(settings)
             stub_result = engine.complete(ResponseRequest(model="stub-model", input="hello"))
-            server_result = engine.complete(ResponseRequest(model="server-model", input="hello"))
+            self.addCleanup(engine.close)
+            request = ResponseRequest(model="server-model", input="hello")
+            server_result = engine.complete(request)
 
+        self.assertIs(dispatched[0], request)
         self.assertEqual(stub_result.text, "hello")
-        self.assertEqual(server_result.text, "server:server-model#1")
-        self.assertEqual(sorted(engine._models.keys()), ["server-model#1", "stub-model#1"])
+        self.assertEqual(server_result.text, "server:server-model")
+        self.assertEqual(sorted(engine._models.keys()), ["server-model", "stub-model"])
 
     def test_rejects_thinking_override_when_model_has_no_thinking_capability(self) -> None:
         settings = AppSettings(engine=EngineSettings(models={"local": ModelSettings(model_path="/models/test")}))
@@ -223,7 +230,7 @@ class ModelRouterEngineTests(unittest.TestCase):
 
         self.assertEqual(exc_info.exception.code, "remote_execution_disallowed")
         self.assertEqual(ordered_error.exception.code, "ordered_system_messages_unsupported")
-        self.assertEqual(remote_result.text, "remote:remote-model#1")
+        self.assertEqual(remote_result.text, "remote:remote-model")
         models = {model["name"]: model for model in engine.admin_models_payload()["models"]}
         self.assertEqual(models["remote-model"]["effective_target_inflight"], 3)
         self.assertTrue(models["remote-model"]["capabilities"]["ordered_system_messages"])
@@ -288,7 +295,7 @@ class ModelRouterEngineTests(unittest.TestCase):
 
         self.assertEqual(remote_exc.exception.code, "remote_execution_disallowed")
         self.assertEqual(thinking_exc.exception.code, "thinking_unsupported")
-        self.assertEqual(result.text, "claude:claude-model#1")
+        self.assertEqual(result.text, "claude:claude-model")
         self.assertEqual(model["resolved_backend"], "anthropic_remote")
         self.assertEqual(model["effective_target_inflight"], 2)
         self.assertEqual(
@@ -334,10 +341,9 @@ class ModelRouterEngineTests(unittest.TestCase):
             model = engine.admin_models_payload()["models"][0]
             entry = engine.unload_model("llama-model")
 
-        self.assertEqual(result.text, "llama-server:llama-model#1")
+        self.assertEqual(result.text, "llama-server:llama-model")
         self.assertEqual(model["effective_target_inflight"], 3)
         self.assertEqual(model["load_constraints"]["llama_server_n_ctx"]["minimum"], 1)
-        self.assertEqual(model["load_recommendations"], {})
         self.assertEqual(entry["runtime_state"], "unloaded")
         self.assertTrue(runtime.closed)
 
@@ -380,7 +386,7 @@ class ModelRouterEngineTests(unittest.TestCase):
             model = engine.admin_models_payload()["models"][0]
             entry = engine.unload_model("vllm-model")
 
-        self.assertEqual(result.text, "vllm-serve:vllm-model#1")
+        self.assertEqual(result.text, "vllm-serve:vllm-model")
         self.assertEqual(model["effective_target_inflight"], 3)
         self.assertEqual(
             model["capabilities"]["thinking_modes"],
@@ -726,7 +732,7 @@ class ModelRouterEngineTests(unittest.TestCase):
             model = engine.admin_models_payload()["models"][0]
             entry = engine.unload_model("trtllm-model")
 
-        self.assertEqual(result.text, "trtllm-serve:trtllm-model#1")
+        self.assertEqual(result.text, "trtllm-serve:trtllm-model")
         self.assertEqual(model["effective_target_inflight"], 3)
         self.assertEqual(
             model["capabilities"]["thinking_modes"],
@@ -779,7 +785,7 @@ class ModelRouterEngineTests(unittest.TestCase):
             model = engine.admin_models_payload()["models"][0]
             entry = engine.unload_model("sglang-model")
 
-        self.assertEqual(result.text, "sglang-serve:sglang-model#1")
+        self.assertEqual(result.text, "sglang-serve:sglang-model")
         self.assertEqual(model["effective_target_inflight"], 4)
         self.assertEqual(
             model["capabilities"]["thinking_modes"],
@@ -836,7 +842,7 @@ class ModelRouterEngineTests(unittest.TestCase):
                 self._models = {}
                 self._load_errors = {}
                 for model_name in scoped_settings.engine.models:
-                    if model_name.startswith("broken-model#"):
+                    if model_name == "broken-model":
                         self._load_errors[model_name] = "boom"
                     else:
                         self._models[model_name] = object()
@@ -855,9 +861,6 @@ class ModelRouterEngineTests(unittest.TestCase):
         self.assertEqual(loaded_model["name"], "stub-model")
         self.assertEqual(loaded_model["runtime_state"], "loaded")
         self.assertTrue(loaded_model["is_loaded"])
-        self.assertEqual(loaded_model["replicas"], 1)
-        self.assertEqual(loaded_model["replica_max"], 1)
-        self.assertEqual(loaded_model["loaded_replicas"], 1)
         self.assertIsNone(loaded_model["last_error"])
         self.assertEqual(loaded_model["queue_depth"], 0)
         self.assertEqual(loaded_model["runtime_inflight"], 0)
@@ -866,7 +869,6 @@ class ModelRouterEngineTests(unittest.TestCase):
         self.assertIn("vram_estimate_mib", loaded_model)
         self.assertIn("vram_estimate_source", loaded_model)
         self.assertEqual(loaded_model["load_constraints"], {})
-        self.assertEqual(loaded_model["load_recommendations"], {})
         self.assertNotIn("device", loaded_model["definition"])
         self.assertNotIn("exllama_cache_size", loaded_model["definition"])
         self.assertNotIn("llama_server_n_ctx", loaded_model["definition"])
@@ -875,10 +877,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         self.assertEqual(failed_model["name"], "broken-model")
         self.assertEqual(failed_model["runtime_state"], "failed")
         self.assertFalse(failed_model["is_loaded"])
-        self.assertEqual(failed_model["replicas"], 1)
-        self.assertEqual(failed_model["replica_max"], 1)
-        self.assertEqual(failed_model["loaded_replicas"], 0)
-        self.assertEqual(failed_model["last_error"], "broken-model#1: boom")
+        self.assertEqual(failed_model["last_error"], "broken-model: boom")
         self.assertEqual(failed_model["queue_depth"], 0)
         self.assertEqual(failed_model["runtime_inflight"], 0)
         self.assertEqual(failed_model["configured_target_inflight"], 1)
@@ -886,7 +885,6 @@ class ModelRouterEngineTests(unittest.TestCase):
         self.assertIn("vram_estimate_mib", failed_model)
         self.assertIn("vram_estimate_source", failed_model)
         self.assertEqual(failed_model["load_constraints"], {})
-        self.assertEqual(failed_model["load_recommendations"], {})
         self.assertNotIn("device", failed_model["definition"])
         self.assertNotIn("exllama_cache_size", failed_model["definition"])
         self.assertNotIn("llama_server_n_ctx", failed_model["definition"])
@@ -895,9 +893,6 @@ class ModelRouterEngineTests(unittest.TestCase):
         self.assertEqual(unloaded_model["name"], "disabled-model")
         self.assertEqual(unloaded_model["runtime_state"], "unloaded")
         self.assertFalse(unloaded_model["is_loaded"])
-        self.assertEqual(unloaded_model["replicas"], 1)
-        self.assertEqual(unloaded_model["replica_max"], 1)
-        self.assertEqual(unloaded_model["loaded_replicas"], 0)
         self.assertIsNone(unloaded_model["last_error"])
         self.assertEqual(unloaded_model["queue_depth"], 0)
         self.assertEqual(unloaded_model["runtime_inflight"], 0)
@@ -906,7 +901,6 @@ class ModelRouterEngineTests(unittest.TestCase):
         self.assertIn("vram_estimate_mib", unloaded_model)
         self.assertIn("vram_estimate_source", unloaded_model)
         self.assertEqual(unloaded_model["load_constraints"], {})
-        self.assertEqual(unloaded_model["load_recommendations"], {})
         self.assertNotIn("device", unloaded_model["definition"])
         self.assertNotIn("exllama_cache_size", unloaded_model["definition"])
         self.assertNotIn("llama_server_n_ctx", unloaded_model["definition"])
@@ -954,7 +948,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         gate.set()
         thread.join(timeout=1.0)
 
-        self.assertEqual(result_holder["result"].text, "stub:stub-model#1")
+        self.assertEqual(result_holder["result"].text, "stub:stub-model")
         self.assertIsNotNone(result_holder["result"].metrics.engine_queue_wait_ms)
         self.assertIsNotNone(result_holder["result"].metrics.backend_inference_wall_ms)
         self.assertIsNotNone(result_holder["result"].metrics.engine_total_wall_ms)
@@ -1025,7 +1019,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         gate.set()
         first_thread.join(timeout=1.0)
         second_thread.join(timeout=1.0)
-        self.assertEqual([result.text for result in results], ["stub:stub-model#1", "stub:stub-model#1"])
+        self.assertEqual([result.text for result in results], ["stub:stub-model", "stub:stub-model"])
         self.assertTrue(all(result.metrics.engine_total_wall_ms is not None for result in results))
         self.assertTrue(all(result.metrics.pool_total_wall_ms is not None for result in results))
         self.assertTrue(all(result.metrics.backend_inference_wall_ms is not None for result in results))
@@ -1105,7 +1099,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         second_thread.join(timeout=1.0)
         unload_thread.join(timeout=1.0)
 
-        self.assertEqual(running_result["text"], "stub:stub-model#1")
+        self.assertEqual(running_result["text"], "stub:stub-model")
         self.assertEqual(queued_error["code"], "model_unloading")
         self.assertEqual(unload_result["entry"]["runtime_state"], "unloaded")
 
@@ -1122,64 +1116,17 @@ class ModelRouterEngineTests(unittest.TestCase):
         )
 
         engine = ModelRouterEngine(settings)
-        entry = engine.load_model("disabled-model")
+        self.addCleanup(engine.close)
+        with mock.patch.object(router_module, "_query_primary_gpu_used_mib", side_effect=[1000, 5096]):
+            entry = engine.load_model("disabled-model")
 
+        self.assertEqual(entry["vram_estimate_mib"], 4096)
+        self.assertEqual(entry["vram_estimate_source"], "observed_load_delta")
         self.assertEqual(entry["name"], "disabled-model")
         self.assertEqual(entry["runtime_state"], "loaded")
         self.assertTrue(entry["is_loaded"])
-        self.assertEqual(entry["loaded_replicas"], 1)
-        self.assertIn("disabled-model#1", engine._models)
+        self.assertIn("disabled-model", engine._models)
         self.assertEqual(engine.admin_models_payload()["models"][1]["runtime_state"], "loaded")
-
-    def test_load_model_can_load_configured_replica_group(self) -> None:
-        settings = AppSettings(
-            service=ServiceSettings(),
-            engine=EngineSettings(
-                backend="stub",
-                models={
-                    "replica-model": ModelSettings(
-                        model_path="/models/replica",
-                        enabled=False,
-                        replicas=2,
-                        replica_max=3,
-                    ),
-                },
-            ),
-        )
-
-        engine = ModelRouterEngine(settings)
-        entry = engine.load_model("replica-model")
-
-        self.assertEqual(entry["runtime_state"], "loaded")
-        self.assertEqual(entry["replicas"], 2)
-        self.assertEqual(entry["replica_max"], 3)
-        self.assertEqual(entry["loaded_replicas"], 2)
-        self.assertEqual(sorted(engine._models.keys()), ["replica-model#1", "replica-model#2"])
-        self.assertEqual(engine.list_models_payload(), {"models": ["replica-model"]})
-
-    def test_load_model_can_override_replica_count_while_unloaded(self) -> None:
-        settings = AppSettings(
-            service=ServiceSettings(),
-            engine=EngineSettings(
-                backend="stub",
-                models={
-                    "replica-model": ModelSettings(
-                        model_path="/models/replica",
-                        enabled=False,
-                        replicas=1,
-                        replica_max=3,
-                    ),
-                },
-            ),
-        )
-
-        engine = ModelRouterEngine(settings)
-        entry = engine.load_model("replica-model", AdminLoadRequest(replicas=2))
-
-        self.assertEqual(entry["replicas"], 2)
-        self.assertEqual(entry["replica_max"], 3)
-        self.assertEqual(entry["loaded_replicas"], 2)
-        self.assertEqual(sorted(engine._models.keys()), ["replica-model#1", "replica-model#2"])
 
     def test_load_model_can_override_target_inflight_while_unloaded(self) -> None:
         settings = AppSettings(
@@ -1238,68 +1185,6 @@ class ModelRouterEngineTests(unittest.TestCase):
                 load_override={"target_inflight": 2},
             )
 
-    def test_scheduler_distributes_work_across_loaded_replicas(self) -> None:
-        settings = AppSettings(
-            service=ServiceSettings(),
-            engine=EngineSettings(
-                backend="stub",
-                models={
-                    "replica-model": ModelSettings(
-                        model_path="/models/replica",
-                        replicas=2,
-                        replica_max=2,
-                    ),
-                },
-            ),
-        )
-        gate = threading.Event()
-        entered_replicas: list[str] = []
-        entered_lock = threading.Lock()
-
-        class FakeStubEngine:
-            def __init__(self, scoped_settings):
-                self._models = {name: object() for name in scoped_settings.engine.models}
-                self._load_errors = {}
-
-            def complete(self, request: ResponseRequest) -> EngineResult:
-                with entered_lock:
-                    entered_replicas.append(request.model)
-                gate.wait(timeout=1.0)
-                return EngineResult(text=f"stub:{request.model}")
-
-        with mock.patch.object(engine_module, "StubEngine", FakeStubEngine):
-            engine = ModelRouterEngine(settings)
-
-        results: list[EngineResult] = []
-
-        def run_complete() -> None:
-            results.append(engine.complete(ResponseRequest(model="replica-model", input="hello")))
-
-        first_thread = threading.Thread(target=run_complete)
-        second_thread = threading.Thread(target=run_complete)
-        first_thread.start()
-        second_thread.start()
-
-        for _ in range(50):
-            payload = engine.admin_models_payload()["models"][0]
-            if payload["runtime_inflight"] == 2:
-                break
-            time.sleep(0.01)
-        else:
-            self.fail("replica group never reached runtime_inflight=2")
-
-        payload = engine.admin_models_payload()["models"][0]
-        self.assertEqual(payload["loaded_replicas"], 2)
-        self.assertEqual(payload["queue_depth"], 0)
-        self.assertEqual(payload["runtime_inflight"], 2)
-
-        gate.set()
-        first_thread.join(timeout=1.0)
-        second_thread.join(timeout=1.0)
-
-        self.assertEqual(sorted(entered_replicas), ["replica-model#1", "replica-model#2"])
-        self.assertEqual(sorted(result.text for result in results), ["stub:replica-model#1", "stub:replica-model#2"])
-
     def test_load_model_applies_llama_server_load_overrides(self) -> None:
         settings = AppSettings(
             service=ServiceSettings(),
@@ -1322,25 +1207,21 @@ class ModelRouterEngineTests(unittest.TestCase):
 
         captured: dict[str, object] = {}
 
-        class FakeBackend:
-            def __init__(self):
-                self._models = {}
-                self._load_errors = {}
-
         engine = ModelRouterEngine(settings)
 
         def fake_build_backend(backend: str, scoped_settings: AppSettings):
             model_settings = next(iter(scoped_settings.engine.models.values()))
             captured["backend"] = backend
-            captured["replica_ids"] = sorted(scoped_settings.engine.models.keys())
+            captured["model_names"] = sorted(scoped_settings.engine.models.keys())
             captured["llama_server_n_ctx"] = model_settings.llama_server_n_ctx
             captured["llama_server_image_max_tokens"] = model_settings.llama_server_image_max_tokens
             captured["llama_server_spec_type"] = model_settings.llama_server_spec_type
             captured["llama_server_spec_draft_n_max"] = model_settings.llama_server_spec_draft_n_max
             captured["llama_server_spec_draft_p_min"] = model_settings.llama_server_spec_draft_p_min
-            backend_instance = FakeBackend()
-            backend_instance._models = {name: object() for name in scoped_settings.engine.models}
-            return backend_instance
+            return mock.Mock(
+                spec=["complete"],
+                _models={name: object() for name in scoped_settings.engine.models},
+            )
 
         with mock.patch.object(engine, "_build_backend_engine", side_effect=fake_build_backend):
             entry = engine.load_model(
@@ -1355,7 +1236,7 @@ class ModelRouterEngineTests(unittest.TestCase):
             )
 
         self.assertEqual(captured["backend"], "llama_server")
-        self.assertEqual(captured["replica_ids"], ["llama-model#1"])
+        self.assertEqual(captured["model_names"], ["llama-model"])
         self.assertEqual(captured["llama_server_n_ctx"], 8192)
         self.assertEqual(captured["llama_server_image_max_tokens"], 512)
         self.assertEqual(captured["llama_server_spec_type"], "draft-mtp")
@@ -1399,17 +1280,12 @@ class ModelRouterEngineTests(unittest.TestCase):
 
         captured: dict[str, object] = {}
 
-        class FakeBackend:
-            def __init__(self):
-                self._models = {}
-                self._load_errors = {}
-
         engine = ModelRouterEngine(settings)
 
         def fake_build_backend(backend: str, scoped_settings: AppSettings):
             model_settings = next(iter(scoped_settings.engine.models.values()))
             captured["backend"] = backend
-            captured["replica_ids"] = sorted(scoped_settings.engine.models.keys())
+            captured["model_names"] = sorted(scoped_settings.engine.models.keys())
             captured["vllm_max_model_len"] = model_settings.vllm_max_model_len
             captured["vllm_kv_cache_dtype"] = model_settings.vllm_kv_cache_dtype
             captured["vllm_kv_cache_memory_bytes"] = model_settings.vllm_kv_cache_memory_bytes
@@ -1419,9 +1295,10 @@ class ModelRouterEngineTests(unittest.TestCase):
             captured["vllm_speculative_moe_backend"] = model_settings.vllm_speculative_moe_backend
             captured["vllm_speculative_attention_backend"] = model_settings.vllm_speculative_attention_backend
             captured["vllm_num_speculative_tokens"] = model_settings.vllm_num_speculative_tokens
-            backend_instance = FakeBackend()
-            backend_instance._models = {name: object() for name in scoped_settings.engine.models}
-            return backend_instance
+            return mock.Mock(
+                spec=["complete"],
+                _models={name: object() for name in scoped_settings.engine.models},
+            )
 
         with mock.patch.object(engine, "_build_backend_engine", side_effect=fake_build_backend):
             entry = engine.load_model(
@@ -1440,7 +1317,7 @@ class ModelRouterEngineTests(unittest.TestCase):
             )
 
         self.assertEqual(captured["backend"], "vllm_serve")
-        self.assertEqual(captured["replica_ids"], ["vllm-model#1"])
+        self.assertEqual(captured["model_names"], ["vllm-model"])
         self.assertEqual(captured["vllm_max_model_len"], 8192)
         self.assertEqual(captured["vllm_kv_cache_dtype"], "fp8")
         self.assertEqual(captured["vllm_kv_cache_memory_bytes"], 2147483648)
@@ -1484,24 +1361,20 @@ class ModelRouterEngineTests(unittest.TestCase):
 
         captured: dict[str, object] = {}
 
-        class FakeBackend:
-            def __init__(self):
-                self._models = {}
-                self._load_errors = {}
-
         def fake_build_backend(backend: str, scoped_settings: AppSettings):
             del backend
             model_settings = next(iter(scoped_settings.engine.models.values()))
-            captured["replica_ids"] = sorted(scoped_settings.engine.models.keys())
+            captured["model_names"] = sorted(scoped_settings.engine.models.keys())
             captured["enabled"] = model_settings.enabled
-            backend_instance = FakeBackend()
-            backend_instance._models = {name: object() for name in scoped_settings.engine.models}
-            return backend_instance
+            return mock.Mock(
+                spec=["complete"],
+                _models={name: object() for name in scoped_settings.engine.models},
+            )
 
         with mock.patch.object(engine, "_build_backend_engine", side_effect=fake_build_backend):
             engine.load_model("disabled-model")
 
-        self.assertEqual(captured["replica_ids"], ["disabled-model#1"])
+        self.assertEqual(captured["model_names"], ["disabled-model"])
         self.assertTrue(captured["enabled"])
 
     def test_load_model_is_idempotent_for_loaded_model(self) -> None:
@@ -1531,7 +1404,7 @@ class ModelRouterEngineTests(unittest.TestCase):
 
         self.assertEqual(
             str(exc_info.exception),
-            "replica count and load overrides can only be applied while the model is unloaded or failed; unload first",
+            "load overrides can only be applied while the model is unloaded or failed. Unload first",
         )
 
     def test_load_model_rejects_backend_mismatched_override(self) -> None:
@@ -1590,7 +1463,7 @@ class ModelRouterEngineTests(unittest.TestCase):
 
         class FakeStubEngine:
             def __init__(self, scoped_settings):
-                if any(model_name.startswith("broken-model#") for model_name in scoped_settings.engine.models):
+                if "broken-model" in scoped_settings.engine.models:
                     self._models = {}
                     self._load_errors = {name: "boom" for name in scoped_settings.engine.models}
                 else:
@@ -1605,15 +1478,40 @@ class ModelRouterEngineTests(unittest.TestCase):
             with self.assertRaises(RuntimeError) as exc_info:
                 engine.load_model("broken-model")
 
-        self.assertEqual(str(exc_info.exception), "broken-model#1: boom")
+        self.assertEqual(str(exc_info.exception), "broken-model: boom")
         with self.assertRaisesRegex(ValueError, "load overrides are not supported"):
             engine.load_model("broken-model", AdminLoadRequest(llama_server_n_ctx=4096))
         payload = engine.admin_models_payload()
         broken_model = payload["models"][1]
         self.assertEqual(broken_model["name"], "broken-model")
         self.assertEqual(broken_model["runtime_state"], "failed")
-        self.assertEqual(broken_model["last_error"], "broken-model#1: boom")
+        self.assertEqual(broken_model["last_error"], "broken-model: boom")
         self.assertEqual(broken_model["load_override"], {})
+        self.addCleanup(engine.close)
+        retried = engine.load_model("broken-model")
+        self.assertEqual(retried["runtime_state"], "loaded")
+        self.assertIsNone(retried["last_error"])
+        self.assertEqual(engine.complete(ResponseRequest(model="broken-model", input="ok")).text, "ok")
+
+    def test_executor_start_failure_closes_runtime_and_allows_reload(self) -> None:
+        settings = AppSettings(engine=EngineSettings(
+            backend="stub",
+            models={"model": ModelSettings(model_path="/models/test", enabled=False)},
+        ))
+        engine = ModelRouterEngine(settings)
+        self.addCleanup(engine.close)
+        runtime = mock.Mock(spec=["close"])
+        backend = mock.Mock(spec=["complete"], _models={"model": runtime})
+        with (
+            mock.patch.object(engine, "_build_backend_engine", return_value=backend),
+            mock.patch.object(threading.Thread, "start", side_effect=RuntimeError("cannot start executor")),
+            self.assertRaisesRegex(RuntimeError, "cannot start executor"),
+        ):
+            engine.load_model("model")
+
+        runtime.close.assert_called_once_with()
+        self.assertEqual(engine.admin_models_payload()["models"][0]["runtime_state"], "failed")
+        self.assertEqual(engine.load_model("model")["runtime_state"], "loaded")
 
     def test_unload_model_removes_loaded_model_and_cleans_up(self) -> None:
         settings = AppSettings(
@@ -1634,7 +1532,7 @@ class ModelRouterEngineTests(unittest.TestCase):
         self.assertEqual(entry["name"], "other-model")
         self.assertEqual(entry["runtime_state"], "unloaded")
         self.assertFalse(entry["is_loaded"])
-        self.assertNotIn("other-model#1", engine._models)
+        self.assertNotIn("other-model", engine._models)
         cleanup_runtime.assert_called_once()
 
     def test_unload_model_waits_for_inflight_and_blocks_new_requests(self) -> None:
@@ -1657,7 +1555,7 @@ class ModelRouterEngineTests(unittest.TestCase):
                 self._load_errors = {}
 
             def complete(self, request: ResponseRequest) -> EngineResult:
-                if request.model == "other-model#1":
+                if request.model == "other-model":
                     entered.set()
                     gate.wait(timeout=1.0)
                 return EngineResult(text=f"stub:{request.model}")
@@ -1698,9 +1596,52 @@ class ModelRouterEngineTests(unittest.TestCase):
         request_thread.join(timeout=1.0)
         unload_thread.join(timeout=1.0)
 
-        self.assertEqual(result_holder["result"].text, "stub:other-model#1")
+        self.assertEqual(result_holder["result"].text, "stub:other-model")
         self.assertEqual(unload_holder["entry"]["runtime_state"], "unloaded")
-        self.assertNotIn("other-model#1", engine._models)
+        self.assertNotIn("other-model", engine._models)
+
+    def test_close_while_unload_waits_for_inflight_request_closes_runtime_once(self) -> None:
+        settings = AppSettings(engine=EngineSettings(
+            backend="stub",
+            models={"model": ModelSettings(model_path="/models/test")},
+        ))
+        runtime = mock.Mock(spec=["close"])
+        backend = mock.Mock(spec=["complete"], _models={"model": runtime})
+        backend.complete.return_value = EngineResult(text="ok")
+        with mock.patch.object(engine_module, "StubEngine", return_value=backend):
+            engine = ModelRouterEngine(settings)
+
+        finishing = threading.Event()
+        resume = threading.Event()
+        waiting = threading.Event()
+        release_request = engine._release_inflight_request
+        wait = engine._state_changed.wait
+
+        def pause_before_release(name):
+            finishing.set()
+            resume.wait(timeout=5.0)
+            release_request(name)
+
+        def wait_for_request():
+            waiting.set()
+            wait()
+
+        with (
+            mock.patch.object(engine, "_release_inflight_request", side_effect=pause_before_release),
+            mock.patch.object(engine._state_changed, "wait", side_effect=wait_for_request),
+            ThreadPoolExecutor(max_workers=2) as threads,
+        ):
+            request = threads.submit(engine.complete, ResponseRequest(model="model", input="hello"))
+            try:
+                self.assertTrue(finishing.wait(timeout=1.0))
+                unload = threads.submit(engine.unload_model, "model")
+                self.assertTrue(waiting.wait(timeout=1.0))
+                engine.close()
+            finally:
+                resume.set()
+            self.assertEqual(unload.result(timeout=1.0)["runtime_state"], "unloaded")
+            self.assertEqual(request.result(timeout=1.0).text, "ok")
+        runtime.close.assert_called_once_with()
 
     def test_reload_preserves_state_identity_while_unload_waits_for_inflight_request(self) -> None:
         settings = AppSettings(
@@ -1716,21 +1657,19 @@ class ModelRouterEngineTests(unittest.TestCase):
                 },
             ),
         )
-        engine = ModelRouterEngine(settings)
         release = threading.Event()
         entered = threading.Event()
         request_done = threading.Event()
         unload_done = threading.Event()
         thread_errors: list[BaseException] = []
-        backend_engine = engine._model_engines["loaded-model#1"]
-        original_complete = backend_engine.complete
 
         def blocking_complete(request: ResponseRequest) -> EngineResult:
             entered.set()
             release.wait(timeout=5.0)
-            return original_complete(request)
+            return EngineResult(text="hello")
 
-        backend_engine.complete = blocking_complete
+        with mock.patch.object(engine_module.StubEngine, "complete", side_effect=blocking_complete):
+            engine = ModelRouterEngine(settings)
 
         def run_request() -> None:
             try:

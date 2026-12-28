@@ -54,8 +54,6 @@ class ModelSettings:
     prompt_format: str = "generic"
     enable_thinking: bool | None = None
     enabled: bool = True
-    replicas: int = 1
-    replica_max: int = 1
     target_inflight: int = 1
     modalities: tuple[str, ...] = ("text",)
     display: ModelDisplay | None = None
@@ -371,8 +369,6 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             ordered_system_messages=_coerce_optional_bool(
                 model_payload.get("ordered_system_messages"), f"engine.models.{model_name}.ordered_system_messages",
             ),
-            replicas=max(1, int(model_payload.get("replicas", 1))),
-            replica_max=max(1, int(model_payload.get("replica_max", 1))),
             target_inflight=max(1, int(model_payload.get("target_inflight", 1))),
             modalities=_coerce_modalities(model_payload.get("modalities")),
             remote_api_kind=remote_api_kind,
@@ -648,11 +644,6 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
                 "sglang_serve_extra_args",
             ),
         )
-        if models[str(model_name)].replicas > models[str(model_name)].replica_max:
-            raise ValueError(
-                f"model '{model_name}' has replicas={models[str(model_name)].replicas} "
-                f"greater than replica_max={models[str(model_name)].replica_max}"
-            )
 
     return AppSettings(
         service=ServiceSettings(

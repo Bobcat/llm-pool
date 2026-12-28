@@ -95,8 +95,6 @@ _COMMON_MODEL_DEFINITION_FIELDS = (
     "prompt_format",
     "enable_thinking",
     "enabled",
-    "replicas",
-    "replica_max",
     "target_inflight",
     "reasoning_efforts",
     "reasoning_default",
@@ -764,7 +762,6 @@ class ModelRuntimeState:
     last_error: str | None = None
     artifact_size_mib: int | None = None
     observed_vram_mib: int | None = None
-    observed_vram_replicas: int | None = None
     load_override: dict[str, object | None] = field(default_factory=dict)
     # The typed settings the loaded backend was built with: the configured entry with its
     # load override applied. Request admission reads its limits here. A flag repeated in
