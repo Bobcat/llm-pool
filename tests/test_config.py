@@ -20,6 +20,8 @@ class ConfigTests(unittest.TestCase):
         ):
             base = load_settings(DEFAULT_SETTINGS_PATH).engine.models
         self.assertEqual(set(base), set(engine["models"]))
+        for name in ("gemma-4-26b-a4b-it-nvidia-nvfp4-vllm-serve", "deepseek-flash"):
+            self.assertEqual(base[name].max_output_tokens, 8192, name)
         merged = load_settings(DEFAULT_SETTINGS_PATH).engine.models
         for catalog, models in (("base", base), ("merged", merged)):
             for name, model in models.items():
@@ -91,7 +93,8 @@ class ConfigTests(unittest.TestCase):
                 {"max_output_tokens": True},
                 {"max_output_tokens": 0},
                 {"max_output_tokens": 8193},
-                {"backend": "openai_remote", "max_output_tokens": 8192},
+                {"backend": "openai_remote", "max_output_tokens": 8193},
+                {"backend": "anthropic_remote", "max_output_tokens": 8192},
                 {"backend": "llama_server", "max_output_tokens": 8192},
                 {"remote_fixed_sampling": True},
                 {"recommended_decoding": {"high": {"top_k": 10}}},

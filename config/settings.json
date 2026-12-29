@@ -125,6 +125,7 @@
         "enabled": false
       },
       "gemma-4-26b-a4b-it-nvidia-nvfp4-vllm-serve": {
+        "max_output_tokens": 8192,
         "tool_loop_reasoning": "never",
         "recommended_decoding": {
           "default": {"temperature": 1.0, "top_p": 0.95, "top_k": 64}
@@ -918,6 +919,7 @@
         "enabled": false
       },
       "deepseek-flash": {
+        "max_output_tokens": 8192,
         "reasoning_default": "high",
         "recommended_decoding": {
           "off": {"temperature": 1.0}

@@ -310,8 +310,8 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             "vllm_serve_extra_args",
         )
         max_output_tokens = model_payload.get("max_output_tokens", DEFAULT_MAX_OUTPUT_TOKENS)
-        if "max_output_tokens" in model_payload and resolved_backend != "vllm_serve":
-            raise ValueError(f"engine.models.{model_name}.max_output_tokens requires vllm_serve")
+        if "max_output_tokens" in model_payload and resolved_backend not in {"vllm_serve", "openai_remote"}:
+            raise ValueError(f"engine.models.{model_name}.max_output_tokens requires vllm_serve or openai_remote")
         if type(max_output_tokens) is not int or not 1 <= max_output_tokens <= MAX_OUTPUT_TOKENS:
             raise ValueError(f"engine.models.{model_name}.max_output_tokens must be an integer from 1 to {MAX_OUTPUT_TOKENS}")
         thinking_token_budget_max = _coerce_optional_positive_int(

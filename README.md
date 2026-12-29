@@ -302,7 +302,7 @@ Supported `decoding` fields:
 | `presence_penalty` | `float` | From -2 to 2, inclusive. Forwarded only by `vllm_serve`. Other backends return `400 presence_penalty_unsupported`. No `engine.decoding` default. |
 | `skip_special_tokens` | `bool` | Forwarded only by `vllm_serve`; `false` keeps special tokens in the output text. Other backends return `400 skip_special_tokens_unsupported`. No `engine.decoding` default; omitted, vLLM drops them. |
 | `repetition_penalty` | `float` | Repetition penalty where supported. `vllm_serve` forwards it only with `use_recommended: true`. |
-| `max_tokens` | `int` | Output limit for one request, including reasoning tokens. Check `capabilities.max_output_tokens` in `GET /v1/admin/models`. The default ceiling is 4,096. A `vllm_serve` profile can allow up to 8,192. |
+| `max_tokens` | `int` | Output limit for one request, including reasoning tokens. Check `capabilities.max_output_tokens` in `GET /v1/admin/models`. The default ceiling is 4,096. `vllm_serve` and `openai_remote` profiles can allow up to 8,192. |
 | `stop` | `list[string]` | A nonempty list replaces `engine.decoding.stop` for this request. An empty or omitted list uses the configured default. |
 
 With `use_recommended: true`, explicit sampling values override the selected
