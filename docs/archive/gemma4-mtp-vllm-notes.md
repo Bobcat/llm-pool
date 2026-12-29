@@ -12,9 +12,7 @@ Use the README for current configuration examples.
 - The adapter passes `vllm_speculative_method`, `vllm_speculative_model`
   and `vllm_num_speculative_tokens` through `--speculative-config`.
 - Gemma 4 26B A4B NVFP4 plus the official Gemma 4 assistant checkpoint has
-  been run end to end through `vllm_serve` with image input. The local
-  document-structure OCR benchmark currently uses
-  `vllm_num_speculative_tokens: 8`; the README records the observed sweep.
+  been run end to end through `vllm_serve` with image input.
 - The NVIDIA Gemma 4 NVFP4 test used `target_inflight: 4`
   (vLLM `--max-num-seqs 4`) with `vllm_max_model_len: 20480` and an explicit
   2 GiB KV-cache budget. Four concurrent long text requests and four concurrent

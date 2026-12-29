@@ -47,7 +47,6 @@ how much work may wait in a queue.
 **Performance & Operations**
 
 - [Timing Metrics](#timing-metrics)
-- [Local Benchmark Snapshot](#local-benchmark-snapshot)
 - [Development](#development)
 - [Tests](#tests)
 - [Deployment Notes](#deployment-notes)
@@ -1129,60 +1128,6 @@ Some fields are backend-dependent and may be `null`.
 `engine_cached_prompt_tokens` is the cached subset of `engine_prompt_tokens` reported by the upstream provider. It is not an additional token count.
 
 `engine_tokens_per_second` is generated output tokens divided by the measured generation wall time available to the pool. For vision requests, backend image/prompt processing and warmup behavior can strongly affect apparent throughput.
-
-## Local Benchmark Snapshot
-
-The following is a local observation, not a portable benchmark claim.
-
-Hardware:
-
-- GPU: NVIDIA RTX PRO 6000 Blackwell Workstation Edition, 97,887 MiB VRAM
-- GPU power limit: 300 W for all benchmark results in this section
-- Driver/CUDA reported by `nvidia-smi`: 580.126.09 / CUDA 13.0
-- CPU: AMD Ryzen 9 9950X 16-Core Processor, 32 threads
-- RAM: 63,405,352 kB `MemTotal` reported, about 60.5 GiB
-
-On repeated image caption/OCR-style prompts with local vision models:
-
-- Historical measurement with the retired in-process vLLM backend on NVIDIA NVFP4 before MTP tuning, about 175 tok/s observed
-- Unsloth UD-Q5_K_S GGUF through managed `llama_server` with MTP tuning: 400+ tok/s observed after warmup
-- NVIDIA NVFP4 through managed `vllm_serve` with Gemma 4 assistant MTP: 430+ tok/s observed after warmup on the document-structure OCR prompt below
-- Qwen 3.6 35B A3B NVFP4 through managed `vllm_serve` with MTP: around 500 tok/s observed with `vllm_num_speculative_tokens: 8`; other speculative-token values were not tested
-
-These measurements cover two managed local vision paths: `llama_server` for GGUF and fast loading, and `vllm_serve` for high warm throughput when its heavier load cost is acceptable. No TensorRT-LLM throughput result is included in this snapshot.
-
-Local `vllm_serve` MTP sweep for `gemma-4-26b-a4b-it-nvidia-nvfp4-vllm-serve`:
-
-| `vllm_num_speculative_tokens` | Warm repeated-prompt observation |
-| --- | --- |
-| `1` | about 220 tok/s |
-| `2` | about 290 tok/s |
-| `4` | about 377 tok/s |
-| `6` | about 420-425 tok/s |
-| `8` | usually 430+ tok/s, with spikes around 439 tok/s |
-| `9` | about 420-451 tok/s, with larger variation |
-
-The configured local default for this `vllm_serve` model is `8`: it keeps most of the measured gain while avoiding the larger variance observed at `9`.
-
-Document-structure OCR benchmark prompt:
-
-- prompt file: [docs/document-structure-ocr-benchmark-prompt.txt](docs/document-structure-ocr-benchmark-prompt.txt)
-- use a fixed image across runs
-- compare first-run and warm-cache timings separately
-- suggested decoding: `temperature: 0`, `top_k: 1`, `max_tokens: 2048`
-
-MTP performance was strongly workload-dependent in warm, single-request checks
-at `temperature: 0` directly against the managed vLLM servers:
-
-| Workload | E4B without MTP | E4B with MTP depth `4` | 26B A4B without MTP | 26B A4B with MTP depth `8` |
-| --- | ---: | ---: | ---: | ---: |
-| 200-word story | about 202 tok/s | about 193 tok/s | about 170 tok/s | about 143 tok/s |
-| 524-word page translation | about 204-205 tok/s | about 271 tok/s | about 172-173 tok/s | about 330-333 tok/s |
-
-The page source contained about 1,258 prompt tokens and produced about 1,380
-output tokens. Four concurrent copies reached about 1,056-1,058 aggregate tok/s
-on E4B and about 1,111-1,187 aggregate tok/s on 26B A4B. MTP accelerated the
-predictable translation output but slowed the less predictable creative prompt.
 
 ## Development
 
