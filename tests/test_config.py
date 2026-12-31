@@ -24,8 +24,8 @@ class ConfigTests(unittest.TestCase):
             "gemma-4-26b-a4b-it-nvidia-nvfp4-vllm-serve": 576,
             "muse-glimmer-1.5-30b-nvfp4-vllm-serve": 3040,
         })
-        for name in ("gemma-4-26b-a4b-it-nvidia-nvfp4-vllm-serve", "deepseek-flash"):
-            self.assertEqual(base[name].max_output_tokens, 8192, name)
+        self.assertEqual(base["gemma-4-26b-a4b-it-nvidia-nvfp4-vllm-serve"].max_output_tokens, 8192)
+        self.assertEqual(base["deepseek-flash"].max_output_tokens, 32768)
         gemma = base["gemma-4-26b-a4b-it-nvidia-nvfp4-vllm-serve"].vllm_serve_extra_args
         template = gemma[gemma.index("--chat-template") + 1]
         self.assertTrue((DEFAULT_SETTINGS_PATH.parents[1] / template).is_file())
@@ -77,8 +77,9 @@ class ConfigTests(unittest.TestCase):
                 self.assertFalse(model.enabled)
                 self.assertEqual(model.backend, "vllm_serve")
                 self.assertTrue(model.vllm_model)
-                self.assertEqual(model.max_output_tokens, 8192)
-                self.assertEqual(model.vllm_max_model_len, 32768)
+                window = 65536 if name == "muse-glimmer-1.5-30b-nvfp4-vllm-serve" else 32768
+                self.assertEqual(model.max_output_tokens, window // 4)
+                self.assertEqual(model.vllm_max_model_len, window)
                 self.assertEqual(model.target_inflight, 6)
                 self.assertFalse(model.vllm_trust_remote_code)
                 self.assertIn("--enable-auto-tool-choice", model.vllm_serve_extra_args)
@@ -118,8 +119,8 @@ class ConfigTests(unittest.TestCase):
                 {"tool_loop_reasoning": False},
                 {"max_output_tokens": True},
                 {"max_output_tokens": 0},
-                {"max_output_tokens": 8193},
-                {"backend": "openai_remote", "max_output_tokens": 8193},
+                {"max_output_tokens": 32769},
+                {"backend": "openai_remote", "max_output_tokens": 32769},
                 {"backend": "anthropic_remote", "max_output_tokens": 8192},
                 {"backend": "llama_server", "max_output_tokens": 8192},
                 {"remote_fixed_sampling": True},

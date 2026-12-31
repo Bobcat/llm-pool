@@ -444,6 +444,25 @@ class VllmServeEngineTests(unittest.TestCase):
         messages[4]["reasoning"] = messages[4].pop("reasoning_content")
         self.assertEqual(payload, [{"role": "system", "content": "Answer briefly."}, *messages])
 
+    def test_length_discards_the_entire_batch_including_complete_calls(self):
+        engine = self._engine()
+        request = ResponseRequest(model="gemma4", input="Search", stream=True,
+                                  tools=[{"function": {"name": "search", "description": "Search", "parameters": {}}}])
+        calls = [{"index": 0, "id": "a", "function": {"name": "search", "arguments": "{}"}},
+                 {"index": 1, "id": "b", "function": {"name": "search", "arguments": '{"private":'}}]
+        source = FakeStreamingResponse([{"choices": [{"delta": {"tool_calls": calls},
+                                                      "finish_reason": "length"}]}, "[DONE]"])
+        with mock.patch.object(engine, "_open_stream", side_effect=self._fake_open_stream(source)):
+            result = engine.stream(request, lambda _: True, CancellationToken())
+        self.assertEqual(result.metrics.engine_finish_reason, "length")
+        self.assertFalse(result.tool_calls)
+        self.assertNotIn("private", repr(result))
+
+    def test_reasoning_survives_a_cutoff_without_inventing_a_tool_message(self):
+        message = vllm_serve_module.Message(role="assistant", content="Checking.", reasoning_content="Plan")
+        self.assertEqual(self._engine()._message_payload(message),
+                         {"role": "assistant", "content": "Checking.", "reasoning": "Plan"})
+
     def test_stream_rejects_invalid_tool_fragments_and_duplicate_ids(self) -> None:
         request = ResponseRequest(
             model="gemma4", input="Search", stream=True,
