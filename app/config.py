@@ -56,6 +56,7 @@ class ModelSettings:
     enabled: bool = True
     target_inflight: int = 1
     modalities: tuple[str, ...] = ("text",)
+    tool_image_tokens: int | None = None
     display: ModelDisplay | None = None
     ordered_system_messages: bool | None = None
     remote_api_kind: str | None = None
@@ -371,6 +372,7 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
             ),
             target_inflight=max(1, int(model_payload.get("target_inflight", 1))),
             modalities=_coerce_modalities(model_payload.get("modalities")),
+            tool_image_tokens=model_payload.get("tool_image_tokens"),
             remote_api_kind=remote_api_kind,
             remote_base_url=_coerce_optional_str(model_payload.get("remote_base_url")),
             remote_api_key_env=_coerce_optional_str(model_payload.get("remote_api_key_env")),
@@ -644,6 +646,16 @@ def load_settings(path: str | Path | None = None) -> AppSettings:
                 "sglang_serve_extra_args",
             ),
         )
+        model = models[str(model_name)]
+        if model.tool_image_tokens is not None and (
+            type(model.tool_image_tokens) is not int or model.tool_image_tokens < 1
+            or resolved_backend != "vllm_serve" or model.vllm_serve_host != "127.0.0.1"
+            or "image" not in model.modalities or dict(model.vllm_limit_mm_per_prompt).get("image") != 1
+        ):
+            raise ValueError(
+                f"engine.models.{model_name}.tool_image_tokens requires a positive integer "
+                "and local vllm_serve with one image"
+            )
 
     return AppSettings(
         service=ServiceSettings(

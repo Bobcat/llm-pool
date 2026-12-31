@@ -161,6 +161,7 @@ _BACKEND_MODEL_DEFINITION_FIELDS = {
         "vllm_trust_remote_code",
         "vllm_enforce_eager",
         "vllm_limit_mm_per_prompt",
+        "tool_image_tokens",
         "vllm_mm_processor_kwargs",
         "vllm_speculative_method",
         "vllm_speculative_model",

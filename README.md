@@ -451,7 +451,8 @@ A request to a model without tool support returns HTTP 400 with `tools_unsupport
 When `response.completed` contains `tool_calls`, append one `assistant` message
 to `messages`. Copy `output_text` to `content`, even when empty, and include
 the entire `tool_calls` array. Append one `tool` message per call with the
-matching `tool_call_id` and the result as string `content`. Keep these messages
+matching `tool_call_id`. Use a string for `content` unless you send an
+[image in a tool result](#images-in-tool-results). Keep these messages
 in every subsequent request for this user turn. For the final answer, you can keep
 the same `tools` and set `"tool_choice": "none"`. This can help reuse a cached
 prompt prefix. Providers may render the prompt differently. The client must
@@ -492,6 +493,37 @@ on and the request includes tools. Copy each reply's
 `response.completed.reasoning_text` to its `reasoning_content` field, including
 an empty string. Set `remote_thinking` explicitly on profiles that require
 reasoning replay so the pool knows when thinking is enabled.
+
+### Images in tool results
+
+Check `capabilities.tool_image_tokens` on `GET /v1/admin/models`. A positive
+value gives the input tokens to reserve for one image in addition to the
+text. When it is absent or null, keep tool results text-only. A model
+that accepts photos from users may still discard images from tools.
+
+Send the following message in the result batch, in call order. Replace
+the abbreviated data URL with a complete PNG. Keep the original user
+question and the assistant's tool calls in place.
+
+```json
+{
+  "role": "tool",
+  "tool_call_id": "call_1",
+  "content": [
+    {"type": "text", "text": "Read card.png (720 × 360)"},
+    {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo..."}}
+  ]
+}
+```
+
+Only send fresh 8-bit RGB PNGs from a trusted encoder, up to 1,536 pixels
+per side and 8 MiB before base64 encoding. Decode untrusted source files
+in isolation first. The pool checks the envelope. vLLM decodes the image.
+Use one image per request, no other media and no `mm_processor_kwargs`.
+Remote models cannot receive images in tool results.
+
+See the [admin API](docs/runtime-admin-api.md#images-in-tool-results)
+for the verified profiles and configuration.
 
 ## Configuration
 

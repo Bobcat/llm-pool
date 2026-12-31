@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass
 from dataclasses import field
 from itertools import pairwise
@@ -58,6 +59,25 @@ class ImageUrlSpec(BaseModel):
 class ImageContent(BaseModel):
     type: Literal["image_url"] = "image_url"
     image_url: ImageUrlSpec
+
+
+def _validate_tool_png(url: str) -> None:
+    prefix = "data:image/png;base64,"
+    limit = 8 * 1024 * 1024
+    if not url.startswith(prefix) or len(url) - len(prefix) > 4 * ((limit + 2) // 3):
+        raise ValueError("tool images require an inline PNG up to 8 MiB")
+    try:
+        data = base64.b64decode(url[len(prefix):], validate=True)
+    except ValueError:
+        raise ValueError("invalid tool image base64") from None
+    # Check the envelope of a trusted client's re-encoded RGB image. Never inflate it here.
+    if (
+        len(data) > limit or not data.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+        or not all(1 <= int.from_bytes(data[i:i+4], "big") <= 1536 for i in (16, 20))
+        or data[24:29] != b"\x08\x02\x00\x00\x00"
+        or not data.endswith(b"\x00\x00\x00\x00IEND\xaeB\x60\x82")
+    ):
+        raise ValueError("expected an RGB PNG up to 1536 pixels per side and 8 MiB")
 
 
 class AudioUrlSpec(BaseModel):
@@ -143,8 +163,14 @@ class Message(BaseModel):
         if self.role == "system" and not isinstance(self.content, str):
             raise ValueError("system messages require text content")
         if self.role == "tool":
-            if self.tool_call_id is None or not isinstance(self.content, str):
-                raise ValueError("tool messages require a tool_call_id and text content")
+            if self.tool_call_id is None:
+                raise ValueError("tool messages require a tool_call_id")
+            if isinstance(self.content, list):
+                match self.content:
+                    case [TextContent(text=text), ImageContent(image_url=image)] if text.strip():
+                        _validate_tool_png(image.url)
+                    case _:
+                        raise ValueError("expected a text receipt followed by one image")
         elif self.tool_call_id is not None:
             raise ValueError("tool_call_id is only allowed on tool messages")
         if self.tool_calls and self.role != "assistant":
@@ -253,6 +279,8 @@ class ResponseRequest(BaseModel):
                 raise ValueError("messages must not be empty")
             if self.messages[-1].role not in {"user", "tool"}:
                 raise ValueError("the last message must have role 'user' or 'tool'")
+            if self.has_tool_image:
+                self._validate_image_batch()
             for previous, current in pairwise(self.messages):
                 if (previous.tool_calls and current.role == "system") or (
                     previous.role == "system" and current.role == "tool"
@@ -261,6 +289,26 @@ class ResponseRequest(BaseModel):
         elif self.input is None:
             raise ValueError("provide either 'input' or 'messages'")
         return self
+
+    @property
+    def has_tool_image(self) -> bool:
+        return any(m.role == "tool" and isinstance(m.content, list) for m in self.messages or ())
+
+    def _validate_image_batch(self) -> None:
+        if self.input is not None or self.mm_processor_kwargs or sum(
+            not isinstance(item, TextContent) for item in self._content_items()
+        ) != 1:
+            raise ValueError("a tool image must be the only media item, with no processor overrides")
+        messages = self.messages
+        index = next(i for i, m in enumerate(messages) if m.role == "tool" and isinstance(m.content, list))
+        start, end = index, index + 1
+        while start and messages[start - 1].role == "tool":
+            start -= 1
+        while end < len(messages) and messages[end].role == "tool":
+            end += 1
+        calls = [call.id for call in messages[start - 1].tool_calls] if start else []
+        if len(set(calls)) != len(calls) or calls != [m.tool_call_id for m in messages[start:end]]:
+            raise ValueError("image batch results must match the preceding tool calls in order")
 
     @property
     def uses_tools(self) -> bool:
@@ -407,6 +455,7 @@ class ModelCapabilities(BaseModel):
     multi_turn: bool = False
     ordered_system_messages: bool = False
     tool_calling: bool = False
+    tool_image_tokens: int | None = None
     tool_loop_reasoning: ToolLoopReasoning = "always"
     thinking_modes: list[ThinkingMode] = Field(default_factory=lambda: ["default"])
     reasoning_efforts: list[str] = Field(default_factory=list)

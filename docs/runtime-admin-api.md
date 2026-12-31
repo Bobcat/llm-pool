@@ -31,6 +31,7 @@ Managed backend behavior:
 - [Request Behavior By Runtime State](#request-behavior-by-runtime-state)
   - [Rendered prompts](#rendered-prompts)
   - [Tool calls and reasoning](#tool-calls-and-reasoning)
+  - [Images in tool results](#images-in-tool-results)
   - [Model-specific sampling](#model-specific-sampling)
 - [Translation requests](#translation-requests)
 - [Endpoints](#endpoints)
@@ -250,6 +251,35 @@ messages to `POST /v1/responses` and decide separately what to retain across
 user turns. See [Tool calling](../README.md#tool-calling) for message order
 and DeepSeek requirements.
 
+### Images in tool results
+
+Read `capabilities.tool_image_tokens` before sending an
+[image with a tool receipt](../README.md#images-in-tool-results).
+Reserve this many input tokens in addition to the text and output budget.
+Use the returned usage metrics for accounting.
+
+| Catalog profile | Input reserve | Verified setup |
+| --- | ---: | --- |
+| Gemma 4 26B A4B | 576 | vLLM 0.35.0, 560 soft tokens, [Gemma template proposal #55](https://huggingface.co/google/gemma-4-26B-A4B-it/discussions/55) |
+| Glimmer 1.5 | 3,040 | vLLM `9d233f178`, `muse` reasoning and tool parsers |
+
+Start the pool from the repository root so vLLM can find the
+[pinned Gemma template](../config/templates/gemma-4-26b-a4b-it.jinja).
+It places the image inside the tool response. Recheck the template,
+processor limit and follow-up tool calls after changing a profile.
+
+Set `tool_image_tokens` to a positive integer only on a verified
+`vllm_serve` profile at `127.0.0.1` with image input and
+`vllm_limit_mm_per_prompt.image` set to 1. The default is null.
+The capability also requires tool calling. Unload the model before
+reloading a changed setting.
+
+Use `stream: true` and return all results in the order of the preceding
+assistant calls. The image result requires a nonempty text part and one
+inline PNG, in that order. Invalid requests return HTTP 422. A tool
+model without this capability returns HTTP 400 `tool_image_unsupported`.
+The existing remote execution and tool calling checks still apply.
+
 ### Model-specific sampling
 
 Clients using `vllm_serve` or `openai_remote` can set
@@ -375,6 +405,7 @@ Notes:
 - `capabilities.multi_turn` reports whether the model accepts a multi-turn `messages` array on `POST /v1/responses`. All current backends except the test stub support it.
 - `capabilities.ordered_system_messages` indicates whether the model accepts system messages in their original positions in `messages`.
 - `capabilities.tool_calling` is true for `vllm_serve` with automatic tool choice and a tool parser, or for `openai_remote` with `remote_tool_calling` enabled.
+- `capabilities.tool_image_tokens` gives the input reserve for [one image in a tool result](#images-in-tool-results) or null when unavailable.
 - `capabilities.tool_loop_reasoning` tells the client when to include [reasoning from earlier tool calls](#tool-calls-and-reasoning) in the same user turn.
 - `capabilities.thinking_modes` lists accepted values for request-level `thinking`; models without a safe per-request control report only `["default"]`, while supported `vllm_serve` Gemma4 and Nemotron 3.5 Lightning, TensorRT-LLM Gemma4, SGLang Gemma4, and configured remote models report `["default", "enabled", "disabled"]`
 - `capabilities.reasoning_efforts` lists provider-defined values accepted by `reasoning_effort`; an empty list means the model has no such control

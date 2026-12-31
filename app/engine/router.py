@@ -308,6 +308,11 @@ class ModelRouterEngine:
                 status_code=400,
                 message=f"model {request.model!r} does not support tool calling",
             )
+        if request.has_tool_image and not self._tool_image_tokens(state.resolved_backend, state.effective_settings):
+            raise RequestAdmissionError(
+                code="tool_image_unsupported", status_code=400,
+                message=f"model {request.model!r} does not support images in tool results",
+            )
         executor = self._scheduler.get(request.model)
         if executor is None:
             raise ModelStateError(request.model, "model_not_loaded")
@@ -319,6 +324,12 @@ class ModelRouterEngine:
             if state is not None and state.inflight_requests > 0:
                 state.inflight_requests -= 1
                 self._state_changed.notify_all()
+
+    @staticmethod
+    def _tool_image_tokens(backend: str, settings: ModelSettings) -> int | None:
+        if backend == "vllm_serve" and _model_supports_tool_calling(backend, settings):
+            return settings.tool_image_tokens
+        return None
 
     @staticmethod
     def _validate_mm_processor_kwargs(
@@ -735,6 +746,9 @@ class ModelRouterEngine:
                     state.resolved_backend, model_settings
                 ),
                 "tool_calling": _model_supports_tool_calling(
+                    state.resolved_backend, state.effective_settings or model_settings
+                ),
+                "tool_image_tokens": self._tool_image_tokens(
                     state.resolved_backend, state.effective_settings or model_settings
                 ),
             },
