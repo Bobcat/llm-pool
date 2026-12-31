@@ -224,9 +224,11 @@ class VllmServeEngine:
             return None
         if isinstance(decoded, str):
             header, _, body = decoded.rpartition("<|message|>")
-            match = re.search(r"(?:^|\s)to=([\w.-]+)\s*$", header)
-            if match and body.lstrip().startswith(("<atem:function_calls>", "<atem:invoke ")):
-                return match[1]
+            # Muse allows the recipient to follow ordinary text without a separator.
+            match = re.search(r"to=([A-Za-z0-9_.-]+)\s*$", header)
+            if match and match[1] not in {"self", "user", "commentary", "developer"}:
+                if body.lstrip().startswith(("<atem:function_calls>", "<atem:invoke ")):
+                    return match[1]
         return None
 
     def _build_runtime(

@@ -469,7 +469,12 @@ class VllmServeEngineTests(unittest.TestCase):
         header = "to=bash<|message|><atem:function_calls>"
         for decoded, expected in ((header + "private", "bash"),
                                   ('assistant to=bash<|message|><atem:invoke name="bash">private', "bash"),
-                                  ("to=user<|message|>Text about Bash", None),
+                                  ("Ik maak het bestand." + header, "bash"),
+                                  ("<|eom|>" + header, "bash"),
+                                  ('to=tool<|message|><atem:invoke name="bash">', "unknown"),
+                                  ("to=bash.bash<|message|><atem:function_calls>", "unknown"),
+                                  ("to=user<|message|><atem:function_calls>", None),
+                                  ("to=self<|message|><atem:function_calls>", None),
                                   (header + "private<|eom|><|start|>assistant to=user<|message|>Text", None),
                                   ("to=user<|message|>I will run Bash", None)):
             source = FakeStreamingResponse([

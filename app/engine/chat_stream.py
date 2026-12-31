@@ -286,7 +286,7 @@ def stream_chat_completion(
             name = tool_fragments[max(tool_fragments)]["function"].get("name")
         if name in {tool.function.name for tool in request.tools}:
             discarded_tool = name
-        elif tool_fragments:
+        elif name or tool_fragments:
             discarded_tool = "unknown"
     elif tool_fragments and finish_reason != "length":
         raise parse_error("returned tool calls without a tool_calls finish reason")

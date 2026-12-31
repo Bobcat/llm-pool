@@ -233,8 +233,8 @@ when vLLM does not report it.
 
 If the output limit interrupts a tool request, the pool drops the entire
 batch. For a Bash call the final event includes `"discarded_tool": "bash"`
-and `"finish_reason": "length"`. A missing or unrecognized name in a tool
-delta becomes `"unknown"`. No arguments or call IDs survive. Clients can ask
+and `"finish_reason": "length"`. A missing or unrecognized tool name
+becomes `"unknown"`. No arguments or call IDs survive. Clients can ask
 for smaller calls. Some parsers buffer a call without reporting its start,
 so length alone does not establish that a tool was requested.
 
