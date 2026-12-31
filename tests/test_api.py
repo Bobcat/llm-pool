@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import importlib
 import importlib.util
 from io import BytesIO
@@ -17,6 +18,24 @@ HAS_FASTAPI = importlib.util.find_spec("fastapi") is not None
 if HAS_FASTAPI:
     from fastapi.testclient import TestClient
     from starlette.requests import ClientDisconnect
+
+
+_PNG = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4v5QBAARLAaU/Dnq2AAAAAElFTkSuQmCC"
+
+
+def _image_batch():
+    return [
+        {"role": "user", "content": "Read the key."},
+        {"role": "assistant", "content": "", "reasoning_content": "Check both.", "tool_calls": [
+            {"id": name, "type": "function", "function": {"name": name, "arguments": "{}"}}
+            for name in ("lookup", "view_image")
+        ]},
+        {"role": "tool", "tool_call_id": "lookup", "content": "found"},
+        {"role": "tool", "tool_call_id": "view_image", "content": [
+            {"type": "text", "text": "card.png"},
+            {"type": "image_url", "image_url": {"url": _PNG, "detail": "auto"}},
+        ]},
+    ]
 
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi not installed")
@@ -257,6 +276,87 @@ class ApiTests(unittest.TestCase):
             [message.model_dump(exclude_defaults=True) for message in dispatched[0].messages],
             messages,
         )
+
+    def test_tool_image_requires_verified_profile_and_stays_with_its_call(self) -> None:
+        from app.engine.openai_remote import OpenAIRemoteEngine
+        from app.engine.vllm_serve import VllmServeEngine
+
+        base = {"backend": "vllm_serve", "vllm_model": "/tmp/test-model",
+                "vllm_serve_extra_args": ["--enable-auto-tool-choice", "--tool-call-parser", "muse"]}
+        vision = {**base, "modalities": ["text", "image"], "vllm_limit_mm_per_prompt": {"image": 1}}
+        verified = {**vision, "tool_image_tokens": 3040, "vllm_serve_return_prompt_text": True}
+        remote = {"backend": "openai_remote", "remote_api_kind": "chat_completions", "remote_tool_calling": True,
+                  "remote_base_url": "https://example.test", "remote_api_key_env": "TOOL_TEST_KEY",
+                  "remote_model": "remote", "context_limit_tokens": 8192, "modalities": ["text", "image"]}
+        models = {"text": base, "vision": vision, "verified": verified, "remote": remote,
+                  "no-tools": {**verified, "vllm_serve_extra_args": []}}
+        messages = _image_batch()
+        request = {"stream": True, "messages": messages, "allow_remote": True, "return_prompt_text": True}
+        ok = {"prompt_text": _PNG, "choices": [{"delta": {"content": "OK"}, "finish_reason": "stop"}]}
+        streams = [BytesIO(f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode())
+                   for chunk in (ok, {"error": {"message": _PNG}})]
+        with (
+            mock.patch.dict(os.environ, {"TOOL_TEST_KEY": "fake"}),
+            mock.patch.object(VllmServeEngine, "_build_runtime", side_effect=lambda n, c: mock.Mock(
+                remote_model=n, config=c, context_window=8192)),
+            mock.patch.object(VllmServeEngine, "_open_stream", side_effect=streams) as upstream,
+            mock.patch.object(OpenAIRemoteEngine, "_open_stream") as provider,
+            self._create_client(json.dumps({"engine": {"models": models}})) as client,
+            self.assertLogs("uvicorn.error.llm_pool.metrics", level="INFO") as logs,
+        ):
+            for model in client.get("/v1/admin/models").json()["models"]:
+                name = model["name"]
+                self.assertEqual(model["capabilities"]["tool_image_tokens"], 3040 if name == "verified" else None)
+                if name != "verified":
+                    response = client.post("/v1/responses", json={**request, "model": name})
+                    self.assertEqual(response.status_code, 400, name)
+                    self.assertEqual(response.json()["detail"]["code"],
+                                     "tools_unsupported" if name == "no-tools" else "tool_image_unsupported")
+            provider.assert_not_called()
+            upstream.assert_not_called()
+            for event in ("response.completed", "response.failed"):
+                response = client.post("/v1/responses", json={**request, "model": "verified"})
+                self.assertIn(event, response.text)
+                self.assertNotIn(_PNG, response.text)
+            sent = upstream.call_args.args[1]["messages"]
+            sent[1]["reasoning_content"] = sent[1].pop("reasoning")
+            self.assertEqual(sent, messages)
+            self.assertNotIn(_PNG, str(logs.output))
+
+    def test_invalid_tool_images_never_reach_a_model_or_echo_the_body(self) -> None:
+        user, assistant, first, result = _image_batch()
+        text, image = result["content"]
+        def batch(*items):
+            return [user, assistant, first, {**result, "content": list(items)}]
+
+        cases = [
+            [user, result], [user, assistant, result, first], [user, assistant, first, result, result],
+            [user, assistant, first, {**result, "tool_call_id": "wrong"}],
+            [{**user, "content": [image]}, assistant, first, result],
+            batch(image), batch(image, text), batch(text), batch(text, image, image),
+            batch({**text, "text": " "}, image), batch(text, {"type": "audio_url", "audio_url": {"url": _PNG}}),
+        ]
+        with self._create_client() as client:
+            def reject(messages, **fields):
+                response = client.post("/v1/responses", json={
+                    "model": "test-model", "stream": True, "messages": messages, **fields,
+                })
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json()["detail"], {"code": "invalid_tool_image_request"})
+
+            for messages in cases:
+                reject(messages)
+            reject(_image_batch(), stream=False)
+            reject(_image_batch(), mm_processor_kwargs={"max_soft_tokens": 560})
+            prefix = "data:image/png;base64,"
+            raw = base64.b64decode(_PNG.removeprefix(prefix))
+            for url in (
+                "https://example.test/card.png", "file:///card.png", _PNG.replace("png", "jpeg"),
+                prefix + "!", prefix + "YWJj", _PNG[:-4],
+                prefix + base64.b64encode(raw[:16] + (1537).to_bytes(4, "big") + raw[20:]).decode(),
+                prefix + "A" * (12 * 1024 * 1024),
+            ):
+                reject(batch(text, {"type": "image_url", "image_url": {"url": url}}))
 
     def test_api_rejects_invalid_tool_messages_and_nonstreaming_tools(self) -> None:
         tool = {"function": {"name": "web_search", "description": "Search", "parameters": {}}}

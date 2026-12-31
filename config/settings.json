@@ -125,6 +125,7 @@
         "enabled": false
       },
       "gemma-4-26b-a4b-it-nvidia-nvfp4-vllm-serve": {
+        "tool_image_tokens": 576,
         "max_output_tokens": 8192,
         "tool_loop_reasoning": "never",
         "recommended_decoding": {
@@ -175,6 +176,8 @@
           "TORCHINDUCTOR_COMPILE_THREADS": "2"
         },
         "vllm_serve_extra_args": [
+          "--chat-template",
+          "config/templates/gemma-4-26b-a4b-it.jinja",
           "--reasoning-parser",
           "gemma4",
           "--enable-auto-tool-choice",
@@ -726,6 +729,7 @@
         "enabled": false
       },
       "muse-glimmer-1.5-30b-nvfp4-vllm-serve": {
+        "tool_image_tokens": 3040,
         "reasoning_default": "xhigh",
         "recommended_decoding": {
           "default": {"temperature": 1.0, "top_p": 0.95, "top_k": 64}
@@ -783,9 +787,9 @@
           "--max-num-batched-tokens",
           "8192",
           "--reasoning-parser",
-          "muse_glimmer",
+          "muse",
           "--tool-call-parser",
-          "muse_glimmer",
+          "muse",
           "--enable-auto-tool-choice"
         ],
         "enabled": false

@@ -11,6 +11,9 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi import HTTPException
 from fastapi import Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.responses import StreamingResponse
 
 from app.config import load_settings
@@ -168,7 +171,7 @@ async def _native_stream_response(
                 "id": response_id,
                 "error": {
                     "code": exc.code,
-                    "message": exc.message,
+                    "message": "Tool image request failed" if request.has_tool_image else exc.message,
                 },
             },
         )
@@ -182,7 +185,9 @@ async def _native_stream_response(
                 "id": response_id,
                 "error": {
                     "code": getattr(exc, "code", "stream_failed"),
-                    "message": message or str(exc) or "stream failed",
+                    "message": "Tool image request failed" if request.has_tool_image else (
+                        message or str(exc) or "stream failed"
+                    ),
                 },
             },
         )
@@ -219,6 +224,17 @@ def create_app(settings_path: str | Path | None = None) -> FastAPI:
     settings = load_settings(settings_path)
     engine = build_engine(settings)
     app = FastAPI(title="LLM Pool API")
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError):
+        # FastAPI normally echoes invalid input, including whole messages and inline images.
+        messages = exc.body.get("messages") if isinstance(exc.body, dict) else None
+        if isinstance(messages, list) and any(
+            isinstance(m, dict) and m.get("role") == "tool" and isinstance(m.get("content"), list)
+            for m in messages
+        ):
+            return JSONResponse(status_code=422, content={"detail": {"code": "invalid_tool_image_request"}})
+        return await request_validation_exception_handler(request, exc)
 
     @app.on_event("shutdown")
     def shutdown_engine() -> None:

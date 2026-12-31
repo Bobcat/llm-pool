@@ -184,6 +184,8 @@ def stream_chat_completion(
 
                 if index == 0 and capture_prompt and not remote:
                     prompt_text = _prompt_text(chunk.get("prompt_text"))
+                    if prompt_text and request.has_tool_image and "data:image/png;base64," in prompt_text:
+                        prompt_text = None
                 fields = _chat_completion_metadata(chunk)
                 if not fields.get("choices"):
                     fields.pop("choices", None)

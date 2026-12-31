@@ -20,8 +20,19 @@ class ConfigTests(unittest.TestCase):
         ):
             base = load_settings(DEFAULT_SETTINGS_PATH).engine.models
         self.assertEqual(set(base), set(engine["models"]))
+        self.assertEqual({name: m.tool_image_tokens for name, m in base.items() if m.tool_image_tokens is not None}, {
+            "gemma-4-26b-a4b-it-nvidia-nvfp4-vllm-serve": 576,
+            "muse-glimmer-1.5-30b-nvfp4-vllm-serve": 3040,
+        })
         for name in ("gemma-4-26b-a4b-it-nvidia-nvfp4-vllm-serve", "deepseek-flash"):
             self.assertEqual(base[name].max_output_tokens, 8192, name)
+        gemma = base["gemma-4-26b-a4b-it-nvidia-nvfp4-vllm-serve"].vllm_serve_extra_args
+        template = gemma[gemma.index("--chat-template") + 1]
+        self.assertTrue((DEFAULT_SETTINGS_PATH.parents[1] / template).is_file())
+        for version, parser in (("30b", "muse_glimmer"), ("1.5-30b", "muse")):
+            args = base[f"muse-glimmer-{version}-nvfp4-vllm-serve"].vllm_serve_extra_args
+            for flag in ("--reasoning-parser", "--tool-call-parser"):
+                self.assertEqual(args[args.index(flag) + 1], parser)
         merged = load_settings(DEFAULT_SETTINGS_PATH).engine.models
         for catalog, models in (("base", base), ("merged", merged)):
             for name, model in models.items():
@@ -81,6 +92,21 @@ class ConfigTests(unittest.TestCase):
             models = load_settings(DEFAULT_SETTINGS_PATH).engine.models
         overrides = {name: m.tool_loop_reasoning for name, m in models.items() if m.tool_loop_reasoning != "always"}
         self.assertEqual(overrides, {"gemma-4-26b-a4b-it-nvidia-nvfp4-vllm-serve": "never"})
+
+    def test_tool_images_require_a_local_single_image_model_and_positive_budget(self) -> None:
+        profile = {"backend": "vllm_serve", "modalities": ["text", "image"],
+                   "vllm_limit_mm_per_prompt": {"image": 1}, "tool_image_tokens": 576}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "settings.json"
+            for override in (
+                {"backend": "openai_remote"}, {"backend": "stub", "model_path": "/model"},
+                {"vllm_serve_host": "192.0.2.1"},
+                {"modalities": ["text"]}, {"vllm_limit_mm_per_prompt": {"image": 2}},
+                {"tool_image_tokens": True}, {"tool_image_tokens": 0}, {"tool_image_tokens": "1"},
+            ):
+                path.write_text(json.dumps({"engine": {"models": {"chat": {**profile, **override}}}}))
+                with self.subTest(override=override), self.assertRaisesRegex(ValueError, "tool_image_tokens"):
+                    load_settings(path)
 
     def test_validate_recommended_decoding_and_reasoning_default(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
