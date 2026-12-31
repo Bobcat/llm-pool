@@ -70,7 +70,13 @@ class _RoutedStream:
                     0.0,
                     total_ms - float(backend_wall_ms),
                 )
-            self._result = replace(result, metrics=ResponseMetrics(**metrics_payload))
+            self._result = EngineResult(
+                text=result.text,
+                metrics=ResponseMetrics(**metrics_payload),
+                reasoning_text=result.reasoning_text,
+                metadata=result.metadata,
+                tool_calls=result.tool_calls,
+            )
         except Exception as exc:
             self._error = exc
         finally:
@@ -158,7 +164,13 @@ class ModelRouterEngine:
             backend_wall_ms = metrics_payload.get("backend_inference_wall_ms")
             if backend_wall_ms is not None:
                 metrics_payload["engine_outside_backend_wall_ms"] = max(0.0, total_ms - float(backend_wall_ms))
-            return replace(result, metrics=ResponseMetrics(**metrics_payload))
+            return EngineResult(
+                text=result.text,
+                metrics=ResponseMetrics(**metrics_payload),
+                reasoning_text=result.reasoning_text,
+                metadata=result.metadata,
+                tool_calls=result.tool_calls,
+            )
         finally:
             self._release_inflight_request(request.model)
 

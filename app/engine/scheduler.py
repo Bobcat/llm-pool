@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import deque
 from concurrent.futures import CancelledError
 from concurrent.futures import Future
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from queue import Empty
 from queue import Queue
 import threading
@@ -517,7 +517,13 @@ class LoadedModelExecutor:
                 0.0,
                 (backend_finished_at - backend_started_at) * 1000.0,
             )
-            result = replace(result, metrics=ResponseMetrics(**metrics_payload))
+            result = EngineResult(
+                text=result.text,
+                metrics=ResponseMetrics(**metrics_payload),
+                reasoning_text=result.reasoning_text,
+                metadata=result.metadata,
+                tool_calls=result.tool_calls,
+            )
         except Exception as exc:
             if backend_finished_at is None:
                 backend_finished_at = time.perf_counter()

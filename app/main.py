@@ -157,8 +157,6 @@ async def _native_stream_response(
                     "finish_reason": result.metrics.engine_finish_reason,
                     "metadata": result.metadata,
                 }
-                if result.discarded_tool:
-                    payload["discarded_tool"] = result.discarded_tool
                 if result.tool_calls:
                     payload["tool_calls"] = [call.model_dump() for call in result.tool_calls]
                 yield _sse_event("response.completed", payload)

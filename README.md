@@ -231,12 +231,8 @@ when vLLM does not report it.
 `response.completed.finish_reason` matches `metrics.engine_finish_reason`. Concatenated
 `response.output_text.delta` values equal `response.completed.output_text`.
 
-If the output limit interrupts a tool request, the pool drops the entire
-batch. For a Bash call the final event includes `"discarded_tool": "bash"`
-and `"finish_reason": "length"`. A missing or unrecognized tool name
-becomes `"unknown"`. No arguments or call IDs survive. Clients can ask
-for smaller calls. Some parsers buffer a call without reporting its start,
-so length alone does not establish that a tool was requested.
+When a stream ends with `"finish_reason": "length"`, the pool discards
+all tool calls from that round. The client can ask the model to continue.
 
 `vllm_serve` and `openai_remote` forward text and reasoning as the backend
 generates them. Other backends split a completed response into SSE events.

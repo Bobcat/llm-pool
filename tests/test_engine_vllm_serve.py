@@ -444,55 +444,21 @@ class VllmServeEngineTests(unittest.TestCase):
         messages[4]["reasoning"] = messages[4].pop("reasoning_content")
         self.assertEqual(payload, [{"role": "system", "content": "Answer briefly."}, *messages])
 
-    def test_length_discards_even_complete_looking_calls_and_keeps_only_an_offered_name(self):
+    def test_length_discards_the_entire_batch_including_complete_calls(self):
         engine = self._engine()
         request = ResponseRequest(model="gemma4", input="Search", stream=True,
                                   tools=[{"function": {"name": "search", "description": "Search", "parameters": {}}}])
-        for name, expected in (("search", "search"), ("private", "unknown")):
-            calls = [{"index": 0, "id": "a", "function": {"name": "search", "arguments": "{}"}},
-                     {"index": 1, "id": "b", "function": {"name": name, "arguments": '{"private":'}}]
-            source = FakeStreamingResponse([{"choices": [{"delta": {"tool_calls": calls},
-                                                          "finish_reason": "length"}]}, "[DONE]"])
-            with mock.patch.object(engine, "_open_stream", side_effect=self._fake_open_stream(source)):
-                result = engine.stream(request, lambda _: True, CancellationToken())
-            self.assertEqual(result.discarded_tool, expected)
-            self.assertFalse(result.tool_calls)
-            self.assertNotIn("private", repr(result))
+        calls = [{"index": 0, "id": "a", "function": {"name": "search", "arguments": "{}"}},
+                 {"index": 1, "id": "b", "function": {"name": "search", "arguments": '{"private":'}}]
+        source = FakeStreamingResponse([{"choices": [{"delta": {"tool_calls": calls},
+                                                      "finish_reason": "length"}]}, "[DONE]"])
+        with mock.patch.object(engine, "_open_stream", side_effect=self._fake_open_stream(source)):
+            result = engine.stream(request, lambda _: True, CancellationToken())
+        self.assertEqual(result.metrics.engine_finish_reason, "length")
+        self.assertFalse(result.tool_calls)
+        self.assertNotIn("private", repr(result))
 
-    def test_muse_length_checks_the_last_recipient_only_and_never_returns_tokens(self):
-        engine = self._engine()
-        runtime = engine._models["gemma4"]
-        runtime.config = replace(runtime.config, vllm_serve_extra_args=("--tool-call-parser", "muse"))
-        runtime.base_url, runtime.api_key = "http://127.0.0.1:1111/v1", None
-        request = ResponseRequest(model="gemma4", input="Test", stream=True,
-                                  tools=[{"function": {"name": "bash", "description": "Run a command", "parameters": {}}}])
-        header = "to=bash<|message|><atem:function_calls>"
-        for decoded, expected in ((header + "private", "bash"),
-                                  ('assistant to=bash<|message|><atem:invoke name="bash">private', "bash"),
-                                  ("Ik maak het bestand." + header, "bash"),
-                                  ("<|eom|>" + header, "bash"),
-                                  ('to=tool<|message|><atem:invoke name="bash">', "unknown"),
-                                  ("to=bash.bash<|message|><atem:function_calls>", "unknown"),
-                                  ("to=user<|message|><atem:function_calls>", None),
-                                  ("to=self<|message|><atem:function_calls>", None),
-                                  (header + "private<|eom|><|start|>assistant to=user<|message|>Text", None),
-                                  ("to=user<|message|>I will run Bash", None)):
-            source = FakeStreamingResponse([
-                {"choices": [{"delta": {}, "token_ids": [12345]}]},
-                {"choices": [{"delta": {}, "token_ids": [67890], "finish_reason": "length"}]}, "[DONE]",
-            ])
-            captured = {}
-            with (mock.patch.object(engine, "_open_stream", side_effect=self._fake_open_stream(source, captured)),
-                  mock.patch.object(vllm_serve_module, "urlopen", return_value=FakeResponse({"prompt": decoded})) as post):
-                result = engine.stream(request, lambda _: True, CancellationToken())
-            self.assertTrue(captured["payload"]["return_token_ids"])
-            self.assertEqual(json.loads(post.call_args.args[0].data)["tokens"], [12345, 67890])
-            self.assertEqual(result.discarded_tool, expected)
-            self.assertFalse(result.tool_calls)
-            self.assertNotIn("private", repr(result))
-            self.assertNotIn("12345", repr(result))
-
-    def test_reasoning_survives_a_discarded_call_without_inventing_a_tool_message(self):
+    def test_reasoning_survives_a_cutoff_without_inventing_a_tool_message(self):
         message = vllm_serve_module.Message(role="assistant", content="Checking.", reasoning_content="Plan")
         self.assertEqual(self._engine()._message_payload(message),
                          {"role": "assistant", "content": "Checking.", "reasoning": "Plan"})

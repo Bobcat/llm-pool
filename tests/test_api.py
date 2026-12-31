@@ -943,10 +943,9 @@ class ApiTests(unittest.TestCase):
         self.assertEqual([payload["delta"] for payload in payloads[1:-2]], ["R", "12", "A", "b", "x" * 256, "c"])
         self.assertEqual(payloads[-1]["tool_calls"], [call.model_dump()])
         stream.result.return_value = EngineResult(
-            text="", metrics=main.ResponseMetrics(engine_finish_reason="length"), discarded_tool="lookup",
+            text="", metrics=main.ResponseMetrics(engine_finish_reason="length"),
         )
         final = json.loads(asyncio.run(collect())[-1].splitlines()[1].removeprefix("data: "))
-        self.assertEqual(final["discarded_tool"], "lookup")
         self.assertEqual(final["finish_reason"], "length")
         self.assertNotIn("tool_calls", final)
         stream.cancel.assert_not_called()

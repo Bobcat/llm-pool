@@ -139,7 +139,6 @@ def stream_chat_completion(
     context_window: int | None,
     extract_usage: Callable[[dict], tuple[int | None, int | None, int | None]],
     capture_prompt: bool = False,
-    buffered_tool: Callable[[list[int]], str | None] | None = None,
 ) -> EngineResult:
     remote = backend == "openai_remote"
     prefix = "upstream" if remote else "vllm_serve"
@@ -148,7 +147,6 @@ def stream_chat_completion(
     text_parts: list[str] = []
     reasoning_parts: list[str] = []
     tool_fragments: dict[int, dict] = {}
-    token_ids: list[int] = []
     metadata: dict[str, object] = {}
     prompt_text = None
     prompt_tokens = output_tokens = cached_tokens = reasoning_tokens = None
@@ -214,8 +212,6 @@ def stream_chat_completion(
                 choice = choices[0]
                 if finish_reason is not None:
                     raise parse_error("returned another choice after the finish reason")
-                if buffered_tool and isinstance(choice.get("token_ids"), list):
-                    token_ids.extend(choice["token_ids"])
                 reason = choice.get("finish_reason")
                 if reason is not None:
                     if not isinstance(reason, str) or not reason:
@@ -266,7 +262,6 @@ def stream_chat_completion(
             raise
 
     tool_calls = ()
-    discarded_tool = None
     if cancellation.cancelled:
         finish_reason = "cancelled"
     elif not saw_done or finish_reason is None:
@@ -278,19 +273,9 @@ def stream_chat_completion(
                 raise ValueError("tool calls require unique ids")
         except ValueError as exc:
             raise parse_error("returned incomplete tool calls") from exc
-    elif finish_reason == "length" and request.tools and request.tool_choice != "none":
-        # Discard the whole batch, including any calls that looked complete.
-        # A buffered final call may follow earlier calls that did stream.
-        name = buffered_tool(token_ids) if buffered_tool and token_ids else None
-        if name is None and tool_fragments:
-            name = tool_fragments[max(tool_fragments)]["function"].get("name")
-        if name in {tool.function.name for tool in request.tools}:
-            discarded_tool = name
-        elif name or tool_fragments:
-            discarded_tool = "unknown"
     elif tool_fragments and finish_reason != "length":
         raise parse_error("returned tool calls without a tool_calls finish reason")
-    if not cancellation.cancelled and not (text_parts or tool_calls or discarded_tool) and reasoning_parts and not (
+    elif not text_parts and reasoning_parts and not (
         (finish_reason == "length" and (remote or _request_explicitly_enables_thinking(request)))
         or (finish_reason == "stop" and request.tools and request.tool_choice == "none")
     ):
@@ -305,7 +290,6 @@ def stream_chat_completion(
         reasoning_text="".join(reasoning_parts) or None,
         metadata=result_metadata,
         tool_calls=tool_calls,
-        discarded_tool=discarded_tool,
         metrics=ResponseMetrics(
             backend_inference_wall_ms=wall_s * 1000.0,
             engine_prompt_tokens=prompt_tokens,
