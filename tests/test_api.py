@@ -294,7 +294,8 @@ class ApiTests(unittest.TestCase):
         request = {"stream": True, "messages": messages, "allow_remote": True, "return_prompt_text": True}
         ok = {"prompt_text": _PNG, "choices": [{"delta": {"content": "OK"}, "finish_reason": "stop"}]}
         streams = [BytesIO(f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode())
-                   for chunk in (ok, {"error": {"message": _PNG}})]
+                   for chunk in (ok, {"error": {"message": _PNG}},
+                                 {"error": {"message": f"cannot identify image file {_PNG}"}})]
         with (
             mock.patch.dict(os.environ, {"TOOL_TEST_KEY": "fake"}),
             mock.patch.object(VllmServeEngine, "_build_runtime", side_effect=lambda n, c: mock.Mock(
@@ -314,7 +315,7 @@ class ApiTests(unittest.TestCase):
                                      "tools_unsupported" if name == "no-tools" else "tool_image_unsupported")
             provider.assert_not_called()
             upstream.assert_not_called()
-            for event in ("response.completed", "response.failed"):
+            for event in ("response.completed", "response.failed", "vLLM could not decode the tool image"):
                 response = client.post("/v1/responses", json={**request, "model": "verified"})
                 self.assertIn(event, response.text)
                 self.assertNotIn(_PNG, response.text)
@@ -330,6 +331,11 @@ class ApiTests(unittest.TestCase):
             return [user, assistant, first, {**result, "content": list(items)}]
 
         cases = [
+            [user, assistant, first, {**result, "content": image}],
+            [user, assistant, first, {**result, "role": "assistant"}],
+            [user, assistant, first, {"content": result["content"]}],
+            result, json.dumps(result),
+            batch(text, {"type": _PNG}),
             [user, result], [user, assistant, result, first], [user, assistant, first, result, result],
             [user, assistant, first, {**result, "tool_call_id": "wrong"}],
             [{**user, "content": [image]}, assistant, first, result],
@@ -342,10 +348,18 @@ class ApiTests(unittest.TestCase):
                     "model": "test-model", "stream": True, "messages": messages, **fields,
                 })
                 self.assertEqual(response.status_code, 422)
-                self.assertEqual(response.json()["detail"], {"code": "invalid_tool_image_request"})
+                self.assertNotIn("base64,", response.text)
+                self.assertLess(len(response.content), 2048)
+                for error in response.json()["detail"]:
+                    self.assertEqual(set(error), {"type", "loc", "msg"})
 
             for messages in cases:
                 reject(messages)
+            body = json.dumps({"messages": _image_batch()})
+            for kwargs in ({"json": body}, {"content": body}):
+                response = client.post("/v1/responses", **kwargs)
+                self.assertEqual(response.status_code, 422)
+                self.assertNotIn("base64,", response.text)
             reject(_image_batch(), stream=False)
             reject(_image_batch(), mm_processor_kwargs={"max_soft_tokens": 560})
             prefix = "data:image/png;base64,"

@@ -11,7 +11,6 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi import HTTPException
 from fastapi import Request
-from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.responses import StreamingResponse
@@ -164,32 +163,24 @@ async def _native_stream_response(
                 completed = True
                 return
             await asyncio.sleep(min(0.01, max(0, flush_at - loop.time())) if pending else 0.01)
-    except BackendExecutionError as exc:
-        yield _sse_event(
-            "response.failed",
-            {
-                "id": response_id,
-                "error": {
-                    "code": exc.code,
-                    "message": "Tool image request failed" if request.has_tool_image else exc.message,
-                },
-            },
-        )
     except Exception as exc:
-        message = getattr(exc, "message", None)
+        code = getattr(exc, "code", "stream_failed")
+        message = getattr(exc, "message", None) or str(exc) or "stream failed"
         if isinstance(exc, ModelStateError):
             message = f"model {exc.model_name!r} is unavailable: {exc.code}"
+        elif request.has_tool_image:
+            # Report known causes without forwarding upstream text that may quote the PNG.
+            if "cannot identify image file" in message:
+                message = "vLLM could not decode the tool image"
+            else:
+                message = {
+                    "context_limit_exceeded": "The request exceeds the model's context limit",
+                    "vllm_serve_timeout": "Streaming chat completion timed out",
+                    "vllm_serve_connection_error": "Streaming chat completion connection failed",
+                }.get(code, "Tool image request failed")
         yield _sse_event(
             "response.failed",
-            {
-                "id": response_id,
-                "error": {
-                    "code": getattr(exc, "code", "stream_failed"),
-                    "message": "Tool image request failed" if request.has_tool_image else (
-                        message or str(exc) or "stream failed"
-                    ),
-                },
-            },
+            {"id": response_id, "error": {"code": code, "message": message}},
         )
     finally:
         if not completed:
@@ -226,15 +217,14 @@ def create_app(settings_path: str | Path | None = None) -> FastAPI:
     app = FastAPI(title="LLM Pool API")
 
     @app.exception_handler(RequestValidationError)
-    async def validation_error(request: Request, exc: RequestValidationError):
+    async def validation_error(_request: Request, exc: RequestValidationError):
         # FastAPI normally echoes invalid input, including whole messages and inline images.
-        messages = exc.body.get("messages") if isinstance(exc.body, dict) else None
-        if isinstance(messages, list) and any(
-            isinstance(m, dict) and m.get("role") == "tool" and isinstance(m.get("content"), list)
-            for m in messages
-        ):
-            return JSONResponse(status_code=422, content={"detail": {"code": "invalid_tool_image_request"}})
-        return await request_validation_exception_handler(request, exc)
+        errors = [{key: error[key] for key in ("type", "loc", "msg")} for error in exc.errors()]
+        # A bad discriminator or dictionary key can appear in the message or location itself.
+        for error in errors:
+            if "base64," in str(error):
+                error.update(loc=["body"], msg="Invalid request body")
+        return JSONResponse(status_code=422, content={"detail": errors})
 
     @app.on_event("shutdown")
     def shutdown_engine() -> None:
