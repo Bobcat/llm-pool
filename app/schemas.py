@@ -547,3 +547,4 @@ class EngineResult:
     reasoning_text: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
     tool_calls: tuple[ToolCall, ...] = ()
+    discarded_tool: str | None = None

@@ -6,6 +6,7 @@ from http.client import HTTPException
 from http.client import HTTPResponse
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -191,14 +192,42 @@ class VllmServeEngine:
         if capture_prompt:
             payload["return_prompt_text"] = True
 
+        # Muse buffers an entire invocation. A cut before its closing tag emits no tool delta.
+        buffered_tool = None
+        args = runtime.config.vllm_serve_extra_args
+        if request.tools and request.tool_choice != "none" and ("--tool-call-parser", "muse") in zip(args, args[1:]):
+            payload["return_token_ids"] = True
+            buffered_tool = lambda ids: self._muse_recipient(runtime, ids)
+
         return stream_chat_completion(
             request, emit, cancellation,
             stream=self._open_stream(runtime, payload, cancellation),
             backend="vllm_serve",
             capture_prompt=capture_prompt,
+            buffered_tool=buffered_tool,
             context_window=runtime.context_window,
             extract_usage=self._extract_usage,
         )
+
+    def _muse_recipient(self, runtime: VllmServeModelRuntime, ids: list[int]) -> str | None:
+        # Only decode a length-limited generation, on the same local vLLM server.
+        request = Request(
+            runtime.base_url.removesuffix("/v1") + "/detokenize",
+            data=json.dumps({"model": runtime.remote_model, "tokens": ids, "skip_special_tokens": False}).encode(),
+            headers=self._headers(runtime),
+        )
+        try:
+            with urlopen(request, timeout=2) as response:
+                decoded = json.loads(response.read())["prompt"]
+        except (OSError, HTTPException, ValueError, KeyError, TypeError):
+            LOGGER.warning("Could not identify the last Muse recipient")
+            return None
+        if isinstance(decoded, str):
+            header, _, body = decoded.rpartition("<|message|>")
+            match = re.search(r"(?:^|\s)to=([\w.-]+)\s*$", header)
+            if match and body.lstrip().startswith(("<atem:function_calls>", "<atem:invoke ")):
+                return match[1]
+        return None
 
     def _build_runtime(
         self,
@@ -466,8 +495,8 @@ class VllmServeEngine:
         }
         if message.tool_calls:
             payload["tool_calls"] = [call.model_dump() for call in message.tool_calls]
-            if message.reasoning_content is not None:
-                payload["reasoning"] = message.reasoning_content
+        if message.reasoning_content is not None:
+            payload["reasoning"] = message.reasoning_content
         if message.tool_call_id is not None:
             payload["tool_call_id"] = message.tool_call_id
         return payload

@@ -153,7 +153,7 @@ class ApiTests(unittest.TestCase):
             for stream in (False, True):
                 for name, tokens, status in (
                     ("standard", 4096, 200), ("standard", 4097, 400),
-                    ("extended", 8192, 200), ("extended", 8193, 422),
+                    ("extended", 8192, 200), ("extended", 8193, 400), ("extended", 32769, 422),
                 ):
                     response = client.post("/v1/responses", json={
                         "model": name, "input": "test", "stream": stream, "decoding": {"max_tokens": tokens},
@@ -942,6 +942,13 @@ class ApiTests(unittest.TestCase):
         payloads = [json.loads(lines[1].removeprefix("data: ")) for lines in events]
         self.assertEqual([payload["delta"] for payload in payloads[1:-2]], ["R", "12", "A", "b", "x" * 256, "c"])
         self.assertEqual(payloads[-1]["tool_calls"], [call.model_dump()])
+        stream.result.return_value = EngineResult(
+            text="", metrics=main.ResponseMetrics(engine_finish_reason="length"), discarded_tool="lookup",
+        )
+        final = json.loads(asyncio.run(collect())[-1].splitlines()[1].removeprefix("data: "))
+        self.assertEqual(final["discarded_tool"], "lookup")
+        self.assertEqual(final["finish_reason"], "length")
+        self.assertNotIn("tool_calls", final)
         stream.cancel.assert_not_called()
 
     def test_native_batch_stops_on_disconnect_with_pending_text(self) -> None:
